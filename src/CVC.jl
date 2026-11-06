@@ -198,6 +198,7 @@ struct cvc{TT <: Real, T <: Real}
     kmc         :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of censoring distn
     cec         :: Vector{TT}      # compensation term ∫ᵗʲ G(t) / (1 - G(t)) dt in first moment Leurgan's method
     cec2        :: Vector{TT}      # compensation term ∫ᵗʲ 2tG(t) / (1 - G(t)) dt in second moment Leurgan's method
+    strata      :: Union{Nothing, Vector{Int}} # stratum codes when the censoring distribution is estimated within strata
     # fixed effect related variables (these are not used in the current version of the code)
     ŷ           :: Vector{TT}
     w           :: Matrix{TT}
@@ -244,9 +245,18 @@ function cvc(
     tempdir_parent     :: AbstractString;
     model = :tte,
     J = 100,     # Allow customizing initial number of jackknife blocks
-    B = 10       # Allow customizing number of random vectors
+    B = 10,      # Allow customizing number of random vectors
+    strata::Union{Nothing, AbstractVector} = nothing # stratum labels: censoring distribution estimated within each level
     ) where {TT}
     @assert length(ỹ) == length(δ) "Lengths of ỹ and δ should be same"
+    if strata === nothing
+        codes = nothing
+    else
+        length(strata) == length(ỹ) || throw(ArgumentError(
+            "strata has length $(length(strata)); it must have one label per observation ($(length(ỹ)))"))
+        any(ismissing, strata) && throw(ArgumentError("strata contains missing labels"))
+        codes = Vector{Int}(indexin(strata, unique(strata)))
+    end
     T        = Float32
     N        = get_N(datapath)
     K        = filter(contains(r"G\d+.bed"), readdir(datapath)) |> length
@@ -351,7 +361,11 @@ function cvc(
 
     ŨZ̃̃ = similar(Ũ_0)
     trPKₖPYstar_array = Array{T, 3}(undef, 1, 1, K)
-    synthetic!(ystar1, ystar2, ỹ, δ, kmc, cec, cec2)
+    if codes === nothing
+        synthetic!(ystar1, ystar2, ỹ, δ, kmc, cec, cec2)
+    else
+        synthetic_stratified!(ystar1, ystar2, ỹ, δ, codes; TS = T)
+    end
     ystar1 = convert(Vector{T}, ystar1)
     ystar2 = convert(Vector{T}, ystar2)
     d .= ystar2 .- ystar1.^2
@@ -364,7 +378,7 @@ function cvc(
         ỹ, δ, cr, model, datapath, temp_dir_path, N, Mtotal, C, K, J, B, M, M̃, M_k, maf_mat_jack,
         isfitted, ϕg, ϕe, ϕ, ϕse, h2, h2se, h2k, h2kse, Jack,
         ϕg_nn, ϕe_nn, ϕ_nn, ϕse_nn, h2_nn, h2se_nn, h2k_nn, h2kse_nn, Jack_nn,
-        ystar1, ystar2, km, kmc, cec, cec2,
+        ystar1, ystar2, km, kmc, cec, cec2, codes,
         ŷ, w, trYstarV,
         H, HHtystar1, H̃, d, randZ, randZ̃,
         L̃_0, L̃, R̃_0, R̃, S̃_0, S̃, F̃_0, F̃, Ṽ_0, Ṽ, 
@@ -450,6 +464,11 @@ function Base.show(io::IO, m::cvc)
     println(io)
     println(io, "Number of observations: $(nobs(m))")
     println(io, "Right-censored: $(ncens(m)) ($(round(propcens(m) * 100, digits = 2))% of observations)")
+    if m.strata === nothing
+        println(io, "Censoring distribution: marginal Kaplan–Meier")
+    else
+        println(io, "Censoring distribution: Kaplan–Meier within $(length(unique(m.strata))) strata")
+    end
     println(io, "Number of genotypes: $(ngpred(m))")
     println(io, "Number of covariates: $(nfpred(m)) (including the intercept)")
     println(io, "Number of genetic components: $(ngcomp(m))")

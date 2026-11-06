@@ -2,5 +2,5 @@ using CVC
 using Test
 
 @testset "CVC.jl" begin
-    # Write your tests here.
+    include("strata_test.jl")
 end

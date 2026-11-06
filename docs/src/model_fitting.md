@@ -110,7 +110,7 @@ println("h2 (NNLS) = ", round(cvcm.h2_nn[], digits=4), " ± ", round(cvcm.h2se_n
 ### Constructor Parameters
 
 ```julia
-cvc(u, delta, w, datapath, tempdir_parent; J=100, B=10)
+cvc(u, delta, w, datapath, tempdir_parent; J=100, B=10, strata=nothing)
 ```
 
 **Required arguments:**
@@ -123,6 +123,16 @@ cvc(u, delta, w, datapath, tempdir_parent; J=100, B=10)
 **Keyword arguments:**
 - `J::Int`: Number of jackknife blocks for standard errors (default: 100)
 - `B::Int`: Number of random projection vectors for efficiency (default: 10)
+- `strata::AbstractVector`: Stratum labels, one per observation (default: `nothing`). When given, the censoring
+  distribution is estimated by Kaplan–Meier within each level of `strata` instead of once for the whole sample. Use it
+  when censoring depends on a discrete covariate, for example birth-year bins when follow-up ends at the same calendar
+  date for everyone. Each stratum should be large, because its Kaplan–Meier curve is estimated from its own members
+  only.
+
+```julia
+birthbin = clamp.(fld.(birthyear, 5) .* 5, 1935, 1965)
+cvcm = cvc(u, delta, w, data_dir, tempdir(); strata = birthbin)
+```
 
 ## Output Interpretation
 

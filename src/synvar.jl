@@ -102,3 +102,31 @@ function synthetic!(
         throw(ArgumentError("unrecognized method $(second_moment_synvar)"))
     end
 end
+
+"""
+    synthetic_stratified!(ystar1, ystar2, ỹ, δ, codes; TS = Float64)
+
+Overwrite `ystar1` and `ystar2` by Leurgans synthetic variables whose censoring
+distribution is estimated by Kaplan–Meier separately within each stratum: for every
+level `s` of `codes`, the observations with `codes .== s` get the synthetic variables
+of `synthetic!` computed from the censoring Kaplan–Meier curve of that stratum alone.
+A stratum without censored observations keeps `ystar1 = ỹ` and `ystar2 = ỹ²`.
+"""
+function synthetic_stratified!(
+    ystar1 :: AbstractVector,
+    ystar2 :: AbstractVector,
+    ỹ      :: AbstractVector,
+    δ      :: Union{Vector{Bool}, BitVector},
+    codes  :: AbstractVector{<:Integer};
+    TS     :: Type = Float64
+    )
+    for s in unique(codes)
+        idx = findall(==(s), codes)
+        any(view(δ, idx)) || @warn "stratum $s has no events ($(length(idx)) observations, all censored): " *
+            "its synthetic variables rest on a censoring curve with no event times and can be extreme"
+        kmc = KaplanMeier(view(ỹ, idx), .!view(δ, idx); TS = TS)
+        synthetic!(view(ystar1, idx), view(ystar2, idx), view(ỹ, idx), view(δ, idx),
+            kmc, intgrl(kmc), intgrl2(kmc))
+    end
+    ystar1, ystar2
+end
