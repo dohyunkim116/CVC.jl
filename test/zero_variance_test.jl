@@ -182,6 +182,49 @@ const ZV_FIELDS = (:ϕ, :ϕse, :h2, :h2se, :h2k, :h2kse, :Jack, :ϕ_nn, :ϕse_nn
         end
     end
 
+    @testset "exclusion that lowers J: the same fit as the filtered data" begin
+        # partition 2 has 21 polymorphic SNPs plus 4 zero-variance ones: J = 24 is lowered to 21 only after the
+        # exclusion, and the fit must equal the fit of the same data with the 4 SNPs removed (what plink --mac 1 gives)
+        rng = MersenneTwister(11)
+        n = length(d.u)
+        G1, G2 = zv_snps(rng, n, 200, 0.05, 0.5), zv_snps(rng, n, 21, 0.05, 0.5)
+        G2z = zv_insert(G2, [(1, :homA1), (8, :het), (15, :missing), (22, :homA2)])
+        clean, zero = zv_write_plink(mktempdir(), [G1, G2]), zv_write_plink(mktempdir(), [G1, G2z])
+        Random.seed!(1)
+        m0 = zv_quiet(() -> cvc(d.u, d.δ, d.w, clean, tmp; J = 24))
+        Random.seed!(1)
+        m1 = @test_logs (:info, zv_message(2, 4, 25)) (:info, r"^Reducing jackknife blocks from 24 to 21") cvc(d.u, d.δ, d.w, zero, tmp; J = 24)
+        @test m1.J == m0.J == 21 && m1.M == m0.M && m1.M̃ == m0.M̃
+        @test m1.M_k == m0.M_k == [200, 21] && m1.M0_k == [0, 4]
+        fit_me!(m0)
+        fit_me!(m1)
+        for f in ZV_FIELDS
+            @test getfield(m1, f) == getfield(m0, f)
+        end
+    end
+
+    @testset "a .bed/.bim SNP count mismatch is a DimensionMismatch" begin
+        # before the check: a .bim with fewer lines than the .bed has SNPs silently left the extra SNPs out of the fit;
+        # one with more lines ended in a BoundsError
+        rng = MersenneTwister(13)
+        n = length(d.u)
+        dir = zv_write_plink(mktempdir(), [zv_snps(rng, n, 30, 0.05, 0.5), zv_snps(rng, n, 21, 0.05, 0.5)])
+        bim = joinpath(dir, "G2.bim")
+        lines = readlines(bim)
+        for (bimlines, msg) in ((lines[1:20], "G2.bed holds 21 SNPs but G2.bim lists 20"),
+                                ([lines; "2\tsnp_2_22\t0\t22\tA\tG"], "G2.bed holds 21 SNPs but G2.bim lists 22"))
+            open(io -> foreach(l -> println(io, l), bimlines), bim, "w")
+            err = try
+                zv_quiet(() -> cvc(d.u, d.δ, d.w, dir, tmp))
+                nothing
+            catch e
+                e
+            end
+            @test err isa DimensionMismatch
+            @test occursin(msg, sprint(showerror, err))
+        end
+    end
+
     @testset "a partition left with fewer than 2 SNPs with nonzero variance is an error" begin
         rng = MersenneTwister(3)
         n = length(d.u)

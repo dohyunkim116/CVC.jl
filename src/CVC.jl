@@ -318,6 +318,7 @@ function cvc(
     compute_M!(M, M_k, K, J)
     M̃        = similar(M)
     M̃       .= M_k .- M
+    # cannot fire: 2 <= J <= minimum(M_k) gives M̃[k, j] >= 1; kept as a guard
     minimum(M̃) >= 1 || throw(ArgumentError("a jackknife leave-one-block-out set has no SNP with nonzero variance"))
     maf_mat_jack = Matrix{T}(undef, K, J + 1)
     ŷ        = Vector{TT}(undef, N)

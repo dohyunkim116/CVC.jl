@@ -23,7 +23,7 @@ analysis_dir/
 - Samples in `.fam` must match the order of phenotype/covariate data
 - Each SNP should appear in one and only one genotype partition
 - SNPs should be quality-controlled before partitioning
-- SNPs whose genotypes have zero variance in the analysis sample (for example, SNPs that become monomorphic once the sample is subset) are left out of the fit, with one info message per partition. The SNP counts of the fitted model (`M_k`, `Mtotal`) cover only the SNPs that enter the fit
+- SNPs whose genotypes have zero variance in the analysis sample (for example, SNPs that become monomorphic once the sample is subset) are left out of the fit, with one info message for each partition that has any. The SNP counts of the fitted model (`M_k`, `Mtotal`) cover only the SNPs that enter the fit
 
 ### Phenotype Data
 
