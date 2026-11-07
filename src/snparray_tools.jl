@@ -84,6 +84,19 @@ function standardize!(X::SnpLinAlg, G::SnpArray)
     end
 end
 
+"""
+    zero_variance_snps(G)
+
+Columns of the SnpArray `G` whose genotypes have zero variance in the sample: every
+non-missing genotype is the same (a SNP monomorphic in the sample, or one where every
+genotyped person is heterozygous), or every genotype is missing. `standardize!` gives
+such a column `σinv = 1`, so its standardized values are all zero.
+"""
+function zero_variance_snps(G::AbstractSnpArray)
+    cc = StatsBase.counts(G, dims = 1) # rows: homozygous A1, missing, heterozygous, homozygous A2
+    findall(j -> count(>(0), (cc[1, j], cc[3, j], cc[4, j])) < 2, axes(cc, 2))
+end
+
 function standardizeW!(W)
     dt = StatsBase.fit(ZScoreTransform, W, dims = 1)
     StatsBase.transform!(dt, W)

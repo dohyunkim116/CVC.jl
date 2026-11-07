@@ -6,19 +6,20 @@ function update_Xₖʲ!(
     sla::Bool = false
     ) where {TT, T}
     s, e = get_start_end_Gₖʲ(m, k, j)
+    cols = @view m.snpcols[k][s:e] # block j: the s-th to e-th SNP with nonzero variance in partition k
     if sla
         n = size(m.H, 1)
         Gₖʲ = SnpArray(undef, n, e - s + 1)
-        Gₖʲ.data .= @view m.sa_array[k].data[:, s:e]
+        Gₖʲ.data .= @view m.sa_array[k].data[:, cols]
         wa.Xₖʲ_sla_array[1] = SnpLinAlg{T}(Gₖʲ, model = ADDITIVE_MODEL, center = true, scale = true)
         standardize!(wa.Xₖʲ_sla_array[1],Gₖʲ)
     else
         if j == m.J
             #copyto!(wa.Xₖʲ2, @view m.sla_array[k][:, s:e]);
-            mapsnp!(wa.Xₖʲ2, @view(m.sa_array[k].data[:, s:e]), @view(m.sla_array[k].μ[s:e]), @view(m.sla_array[k].σinv[s:e]))
+            mapsnp!(wa.Xₖʲ2, @view(m.sa_array[k].data[:, cols]), @view(m.sla_array[k].μ[cols]), @view(m.sla_array[k].σinv[cols]))
         else
             #copyto!(wa.Xₖʲ, @view m.sla_array[k][:, s:e]);
-            mapsnp!(wa.Xₖʲ, @view(m.sa_array[k].data[:, s:e]), @view(m.sla_array[k].μ[s:e]), @view(m.sla_array[k].σinv[s:e]))
+            mapsnp!(wa.Xₖʲ, @view(m.sa_array[k].data[:, cols]), @view(m.sla_array[k].μ[cols]), @view(m.sla_array[k].σinv[cols]))
         end
     end
 end

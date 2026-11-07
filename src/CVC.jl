@@ -60,6 +60,38 @@ function compute_M!(M::Matrix, M_k::Vector, K, J)
     end
 end
 
+"""
+    exclude_zero_variance_snps!(M_k, sa_array)
+
+Find the SNPs of each partition whose genotypes have zero variance in the sample (see
+`zero_variance_snps`) and leave them out of the fit. Their standardized columns are all
+zero, so counting them in `M_k` would make tr(Kₖ) = tr(XₖXₖᵀ) / M_k fall below the n that the
+identity column of the normal equations assumes (`update_b!`), biasing every φₖ and h²
+estimate. `M_k` is reduced in place to the SNPs with nonzero variance; the jackknife
+blocks, every `M̃[k, j]` and the reported SNP counts then refer to those SNPs only.
+Returns `snpcols` (for each partition, the columns of `sa_array[k]` that enter the fit)
+and `M0_k` (the number of SNPs excluded from each partition).
+"""
+function exclude_zero_variance_snps!(M_k::Vector{Int}, sa_array::Vector{SnpArray})
+    K = length(sa_array)
+    snpcols = Vector{Vector{Int}}(undef, K)
+    M0_k = zeros(Int, K)
+    for k in 1:K
+        size(sa_array[k], 2) == M_k[k] || throw(DimensionMismatch(
+            "G$k.bed holds $(size(sa_array[k], 2)) SNPs but G$k.bim lists $(M_k[k])"))
+        zv = zero_variance_snps(sa_array[k])
+        snpcols[k] = setdiff(1:M_k[k], zv)
+        M0_k[k] = length(zv)
+        M0_k[k] == 0 && continue
+        @info "CVC: partition $k: $(M0_k[k]) of $(M_k[k]) SNPs have zero variance in the sample; excluded (M_k now $(M_k[k] - M0_k[k]))"
+        M_k[k] >= M0_k[k] + 2 || throw(ArgumentError(
+            "partition $k: $(M_k[k] - M0_k[k]) of its $(M_k[k]) SNPs have nonzero variance in the sample; " *
+            "each component needs at least 2 (remove the partition or merge it with another)"))
+        M_k[k] -= M0_k[k]
+    end
+    snpcols, M0_k
+end
+
 function construct_sa_array!(sa_array::Array{SnpArray,1}, genopath::AbstractString, n::Int, K::Int)
     for k in 1:K
         Gpath = isfile("$(genopath)/G$k.bed.gz") ? "$(genopath)/G$k.bed.gz" : "$(genopath)/G$k.bed"
@@ -168,7 +200,9 @@ struct cvc{TT <: Real, T <: Real}
     B           :: Int
     M           :: Matrix{Int}
     M̃           :: Matrix{Int}
-    M_k         :: Vector{Int}
+    M_k         :: Vector{Int}   # SNPs of each partition in the fit: those with nonzero variance in the sample
+    M0_k        :: Vector{Int}   # SNPs of each partition excluded for zero variance in the sample
+    snpcols     :: Vector{Vector{Int}} # columns of sa_array[k] in the fit (blocks of the jackknife are taken from these)
     maf_mat_jack:: Matrix{T}
     # parameters
     isfitted    :: Vector{Bool}
@@ -268,6 +302,7 @@ function cvc(
     construct_sla_array!(sla_array, sa_array, K)
     M_k      = Vector{Int}(undef, K)
     M_k     .= get_Mₖ.(1:K, datapath)
+    snpcols, M0_k = exclude_zero_variance_snps!(M_k, sa_array)
     Mtotal = sum(M_k)
     C = size(w, 2)
     # Dynamically adjust J if any component has fewer SNPs than J
@@ -283,6 +318,7 @@ function cvc(
     compute_M!(M, M_k, K, J)
     M̃        = similar(M)
     M̃       .= M_k .- M
+    minimum(M̃) >= 1 || throw(ArgumentError("a jackknife leave-one-block-out set has no SNP with nonzero variance"))
     maf_mat_jack = Matrix{T}(undef, K, J + 1)
     ŷ        = Vector{TT}(undef, N)
     if !iszero(w)
@@ -375,7 +411,7 @@ function cvc(
     update_HHtystar!(HHtystar1, H, ystar1)
 
     cvc{TT, T}(
-        ỹ, δ, cr, model, datapath, temp_dir_path, N, Mtotal, C, K, J, B, M, M̃, M_k, maf_mat_jack,
+        ỹ, δ, cr, model, datapath, temp_dir_path, N, Mtotal, C, K, J, B, M, M̃, M_k, M0_k, snpcols, maf_mat_jack,
         isfitted, ϕg, ϕe, ϕ, ϕse, h2, h2se, h2k, h2kse, Jack,
         ϕg_nn, ϕe_nn, ϕ_nn, ϕse_nn, h2_nn, h2se_nn, h2k_nn, h2kse_nn, Jack_nn,
         ystar1, ystar2, km, kmc, cec, cec2, codes,
@@ -470,6 +506,7 @@ function Base.show(io::IO, m::cvc)
         println(io, "Censoring distribution: Kaplan–Meier within $(length(unique(m.strata))) strata")
     end
     println(io, "Number of genotypes: $(ngpred(m))")
+    sum(m.M0_k) > 0 && println(io, "Genotypes with zero variance in the sample: $(sum(m.M0_k)) (excluded)")
     println(io, "Number of covariates: $(nfpred(m)) (including the intercept)")
     println(io, "Number of genetic components: $(ngcomp(m))")
     println(io)
@@ -491,7 +528,7 @@ end
 function update_maf_mat_jack!(m::cvc{TT, T}) where {TT, T}
     mafk_array = Array{Vector{T}, 1}(undef, m.K)
     for k in 1:m.K
-        mafk_array[k] = maf(m.sa_array[k])
+        mafk_array[k] = maf(m.sa_array[k])[m.snpcols[k]]
     end
     maf_sum_k = sum.(mafk_array)
     temp_mat = Matrix{T}(undef, m.J, m.K)
