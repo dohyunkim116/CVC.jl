@@ -41,7 +41,7 @@ const STRATA_DATADIR = normpath(joinpath(@__DIR__, "..", "data"))
         for s in 1:3
             idx = findall(==(s), lev)
             us, ds = u[idx], δ[idx]                 # copies, not views
-            kmc = KaplanMeier(us, .!ds; TS = Float32)
+            kmc = KaplanMeier(us, .!ds; TS = Float32, censored_first = true)
             y1 = Vector{Float32}(undef, length(idx))
             y2 = similar(y1)
             CVC.synthetic!(y1, y2, us, ds, kmc, CVC.intgrl(kmc), CVC.intgrl2(kmc))

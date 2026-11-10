@@ -110,7 +110,9 @@ Overwrite `ystar1` and `ystar2` by Leurgans synthetic variables whose censoring
 distribution is estimated by Kaplan–Meier separately within each stratum: for every
 level `s` of `codes`, the observations with `codes .== s` get the synthetic variables
 of `synthetic!` computed from the censoring Kaplan–Meier curve of that stratum alone.
-A stratum without censored observations keeps `ystar1 = ỹ` and `ystar2 = ỹ²`.
+A stratum without censored observations keeps `ystar1 = ỹ` and `ystar2 = ỹ²`. As in the
+marginal curve of `cvc`, an event tied with a censoring time leaves the risk set of the
+censoring curve first (`KaplanMeier(ỹ, .!δ; censored_first = true)`), because δ = 1{T ≤ C}.
 """
 function synthetic_stratified!(
     ystar1 :: AbstractVector,
@@ -124,7 +126,7 @@ function synthetic_stratified!(
         idx = findall(==(s), codes)
         any(view(δ, idx)) || @warn "stratum $s has no events ($(length(idx)) observations, all censored): " *
             "its synthetic variables rest on a censoring curve with no event times and can be extreme"
-        kmc = KaplanMeier(view(ỹ, idx), .!view(δ, idx); TS = TS)
+        kmc = KaplanMeier(view(ỹ, idx), .!view(δ, idx); TS = TS, censored_first = true)
         synthetic!(view(ystar1, idx), view(ystar2, idx), view(ỹ, idx), view(δ, idx),
             kmc, intgrl(kmc), intgrl2(kmc))
     end

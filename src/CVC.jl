@@ -229,7 +229,7 @@ struct cvc{TT <: Real, T <: Real}
     ystar2      :: Vector{TT}      # second moment synthetic variable E(y⋆²)=E(y²)
     # KM objects
     km          :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of phenotype distn
-    kmc         :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of censoring distn
+    kmc         :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of censoring distn (censored_first = true)
     cec         :: Vector{TT}      # compensation term ∫ᵗʲ G(t) / (1 - G(t)) dt in first moment Leurgan's method
     cec2        :: Vector{TT}      # compensation term ∫ᵗʲ 2tG(t) / (1 - G(t)) dt in second moment Leurgan's method
     strata      :: Union{Nothing, Vector{Int}} # stratum codes when the censoring distribution is estimated within strata
@@ -354,7 +354,9 @@ function cvc(
     ystar1    = Vector{T}(undef, N)
     ystar2    = Vector{T}(undef, N)
     km        = KaplanMeier(ỹ, δ, TS = T)
-    kmc       = KaplanMeier(ỹ, .!δ, TS = T)
+    # δ = 1{T ≤ C}: an event at t is not at risk of an observed censoring at t, so it leaves the risk set of the
+    # censoring curve first (censored_first; the default convention biases the curve up after tied times)
+    kmc       = KaplanMeier(ỹ, .!δ, TS = T, censored_first = true)
     cec = intgrl(kmc)
     cec2 = intgrl2(kmc)
     trYstarV  = Vector{T}(undef, 1)

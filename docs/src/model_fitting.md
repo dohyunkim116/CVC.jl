@@ -116,7 +116,9 @@ cvc(u, delta, w, datapath, tempdir_parent; J=100, B=10, strata=nothing)
 
 **Required arguments:**
 - `u::Vector{Float64}`: Observed event times
-- `delta::Vector{Bool}`: Censoring indicators (true = event observed, false = censored)
+- `delta::Vector{Bool}`: Censoring indicators (true = event observed, false = censored). An event at the censoring
+  time counts as observed (true). When event and censoring times tie, the Kaplan–Meier curve of the censoring
+  distribution takes the events at a time out of its risk set before it counts the censorings at that time.
 - `w::Matrix{Float64}`: N × p covariate matrix (include intercept if desired)
 - `datapath::String`: Directory containing partitioned PLINK files (G1.bed, G2.bed, ...)
 - `tempdir_parent::String`: Parent directory for temporary files
