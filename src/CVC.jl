@@ -184,6 +184,94 @@ function update_HHtystar!(
     mul!(HHtystar1, H, Htystar1)
 end
 
+# The constant vector counts as lying in the span of the covariates when the residual of its projection is at most
+# this fraction of its norm √N. Covariates that contain it (an intercept, or indicators that sum to one) leave a residual
+# of rounding size, about 1e-15 to 1e-13; covariates without it leave much more (a calendar year 2010 ± 1 alone: 5e-4).
+const CONSTANT_IN_SPAN_RTOL = 1e-8
+
+"""
+    constant_in_span(H, N)
+
+Whether the constant N-vector lies in the column space of `H`, an orthonormal Float64 basis of the covariates (`nothing`
+when there are none): ‖1 − HHᵀ1‖ ≤ `CONSTANT_IN_SPAN_RTOL` × √N. Returns the decision and the relative residual
+‖1 − HHᵀ1‖ / √N.
+"""
+function constant_in_span(H::Union{Nothing, AbstractMatrix{Float64}}, N::Int)
+    (H === nothing || size(H, 2) == 0) && return false, 1.0
+    rel = norm(ones(N) .- H * vec(sum(H; dims = 1))) / sqrt(N)
+    rel <= CONSTANT_IN_SPAN_RTOL, rel
+end
+
+"""
+    check_centring(ỹ, ỹc, c)
+
+Throw an `ArgumentError` unless the centred times `ỹc` (`ỹ .- c` in Float64) have exactly the order and the ties of
+the times `ỹ`, on which the censoring Kaplan–Meier curve depends. Subtracting a constant in Float64 is monotone, so the
+only possible change is that two distinct times become equal.
+"""
+function check_centring(ỹ::AbstractVector, ỹc::AbstractVector{Float64}, c::Float64)
+    p = sortperm(ỹ)
+    for i in 1:length(p) - 1
+        a, b = p[i], p[i + 1]
+        (ỹ[a] == ỹ[b] ? ỹc[a] == ỹc[b] : ỹc[a] < ỹc[b]) && continue
+        throw(ArgumentError("cvc: subtracting the mean of the times, c = $c, would not keep their order and ties: " *
+            "observations $a and $b, with times $(ỹ[a]) and $(ỹ[b]), would become $(ỹc[a]) and $(ỹc[b]). The censoring " *
+            "Kaplan–Meier curve depends on the order and the ties of the times, so cvc() does not centre them. Times " *
+            "this close differ only by rounding: round them (for example to 1e-9) before calling cvc()"))
+    end
+    nothing
+end
+
+"""
+    trait_side_tte(ỹ, δ, codes, H, ncolH, T)
+
+The trait side of model `:tte`, in Float64 (v0.2.3). `H` is the orthonormal Float64 basis of the covariates (`nothing`
+when `w` is zero) and `ncolH` the number of columns of its copy in `T`. When the constant vector lies in the span of
+`H` (`constant_in_span`), the times are centred: c = the mean of all of them (events and censored alike) is subtracted,
+after `check_centring`; otherwise c = 0. Then, from the times `ỹ .- c`, all in Float64: the censoring Kaplan–Meier
+curve (`censored_first = true`) and its integrals, the Leurgans synthetic variables y₁⋆ and y₂⋆ (within strata when
+`codes` is given), D = diag(y₂⋆ − y₁⋆²), HHᵀy₁⋆, and
+tr(Y⋆V) = ‖Vy₁⋆‖² + Σᵢ dᵢ (1 − (HHᵀ)ᵢᵢ) = Σᵢ y₂⋆ᵢ − y₁⋆ᵀHHᵀy₁⋆ − tr(HHᵀD), with Y⋆ = y₁⋆y₁⋆ᵀ + D and V = I − HHᵀ.
+Returns them in a named tuple, with the copies in `T` of D, HHᵀy₁⋆ and DH that the genotype side receives.
+"""
+function trait_side_tte(
+    ỹ      :: AbstractVector,
+    δ      :: Union{Vector{Bool}, BitVector},
+    codes  :: Union{Nothing, Vector{Int}},
+    H      :: Union{Nothing, AbstractMatrix{Float64}},
+    ncolH  :: Int,
+    ::Type{T}
+    ) where T
+    N = length(ỹ)
+    i = findfirst(t -> !isfinite(t), ỹ)
+    i === nothing || throw(ArgumentError("cvc: time $i is $(ỹ[i]); every time must be finite"))
+    y = convert(Vector{Float64}, ỹ)
+    centred = first(constant_in_span(H, N))
+    shift = centred ? sum(y) / N : 0.0
+    ỹc = centred ? y .- shift : y
+    centred && check_centring(ỹ, ỹc, shift)
+    kmc = KaplanMeier(ỹc, .!δ; TS = Float64, censored_first = true)
+    cec, cec2 = intgrl(kmc), intgrl2(kmc)
+    ystar1, ystar2 = Vector{Float64}(undef, N), Vector{Float64}(undef, N)
+    if codes === nothing
+        synthetic!(ystar1, ystar2, ỹc, δ, kmc, cec, cec2)
+    else
+        synthetic_stratified!(ystar1, ystar2, ỹc, δ, codes; TS = Float64)
+    end
+    d = ystar2 .- ystar1 .^ 2
+    H̃ = zeros(T, N, ncolH)
+    if H === nothing
+        HHtystar1, lev = zeros(N), zeros(N)
+    else
+        HHtystar1 = H * (H' * ystar1)
+        lev = vec(sum(abs2, H; dims = 2)) # diagonal of HHᵀ
+        H̃ .= d .* H
+    end
+    trYstarV = sum(abs2, ystar1 .- HHtystar1) + sum(d) - dot(d, lev)
+    (kmc = kmc, cec = cec, cec2 = cec2, ystar1 = ystar1, ystar2 = ystar2, centred = centred, shift = shift,
+     trYstarV = trYstarV, d = convert(Vector{T}, d), HHtystar1 = convert(Vector{T}, HHtystar1), H̃ = H̃)
+end
+
 struct cvc{TT <: Real, T <: Real}
     # data
     ỹ           :: Vector{TT}    # observed event times: zᵢ = yᵢ ∧ cᵢ
@@ -224,20 +312,23 @@ struct cvc{TT <: Real, T <: Real}
     h2k_nn      :: Vector{TT}
     h2kse_nn    :: Vector{TT}
     Jack_nn        :: Matrix{T}
-    # synthetic variables
+    # synthetic variables (model :tte: of the times ỹ .- shift, computed in Float64, stored in the element type of ỹ)
     ystar1      :: Vector{TT}      # first moment synthetic variable E(y⋆)=E(y)
     ystar2      :: Vector{TT}      # second moment synthetic variable E(y⋆²)=E(y²)
     # KM objects
-    km          :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of phenotype distn
-    kmc         :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of censoring distn (censored_first = true)
+    km          :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of phenotype distn (of ỹ as given)
+    kmc         :: KaplanMeier     # Kaplan-Meier estimate of censoring distn (censored_first = true); model :tte: of ỹ .- shift, survival in Float64
     cec         :: Vector{TT}      # compensation term ∫ᵗʲ G(t) / (1 - G(t)) dt in first moment Leurgan's method
     cec2        :: Vector{TT}      # compensation term ∫ᵗʲ 2tG(t) / (1 - G(t)) dt in second moment Leurgan's method
     strata      :: Union{Nothing, Vector{Int}} # stratum codes when the censoring distribution is estimated within strata
+    # centring of the times (model :tte; see the docstring of cvc)
+    centred     :: Bool            # true: the mean of ỹ was subtracted before the censoring curve and the synthetic variables
+    shift       :: Float64         # the constant subtracted from ỹ (0.0 when not centred)
     # fixed effect related variables (these are not used in the current version of the code)
     ŷ           :: Vector{TT}
     w           :: Matrix{TT}
     # for solving normal equations
-    trYstarV    :: Vector{T}
+    trYstarV    :: Vector{Float64} # tr(Y⋆V); model :tte: computed in Float64 by cvc(), otherwise in T by fit_me!
     # working arrays
     H           :: Matrix{T}
     HHtystar1   :: Vector{T}
@@ -271,6 +362,49 @@ struct cvc{TT <: Real, T <: Real}
     sla_array   :: Array{SnpLinAlg, 1}
 end
 
+"""
+    cvc(ỹ, δ, w, datapath, tempdir_parent; model = :tte, J = 100, B = 10, strata = nothing)
+
+Set up the censored variance component model of the times `ỹ` (for example log ages at onset or censoring) with
+event indicators `δ` (`true` = event observed: T ≤ C), the N × C covariate matrix `w` (include an intercept column),
+the partitioned PLINK genotypes `G1.bed`, ..., `GK.bed` in `datapath`, and working files in a new directory under
+`tempdir_parent`; fit it with [`fit_me!`](@ref).
+
+# Keyword arguments
+- `model`: `:tte` (time to event with right censoring; the default). For any other value the trait side is computed
+  as in v0.2.2: in Float32, from the times as given, without centring.
+- `J`: number of jackknife blocks (lowered when a partition has fewer SNPs with nonzero variance).
+- `B`: number of random probe vectors of the trace estimator.
+- `strata`: stratum labels, one per observation: the censoring distribution is then estimated by Kaplan–Meier within
+  each level instead of once for the whole sample.
+
+# Centring and precision of the trait side (v0.2.3, model `:tte`)
+The fit sees the trait only through V Y⋆ V, with Y⋆ = y₁⋆y₁⋆ᵀ + D, D = diag(y₂⋆ − y₁⋆²) and V = I − W(WᵀW)⁻¹Wᵀ. When the
+covariates span the constant vector, subtracting a constant c from every time leaves V Y⋆ V unchanged: the censoring
+Kaplan–Meier curve depends only on the order and the ties of the times, y₁⋆ becomes y₁⋆ − c, y₂⋆ becomes
+y₂⋆ − 2c y₁⋆ + c² (so D is unchanged), and V1 = 0. In floating point, however, the total-variance term
+tr(Y⋆V) = Σ y₂⋆ − y₁⋆ᵀHHᵀy₁⋆ − tr(HHᵀD) (H an orthonormal basis of W) is a difference of sums of size
+N × (mean² + the variance that W explains), and in Float32 it lost most of its digits for times with a large mean.
+`cvc()` therefore
+
+1. centres the times when the constant vector lies in the span of `w` (tested with the Float64 basis: residual of
+   its projection at most 1e-8 √N): it subtracts c = the mean of all the times, events and censored alike, before
+   the censoring curve and the synthetic variables are computed. Subtracting c in Float64 cannot reorder the times
+   but could merge two distinct ones; `cvc()` checks that the centred times have exactly the order and the ties of
+   `ỹ` and throws an `ArgumentError` otherwise. When the covariates do not span the constant (no intercept, or `w`
+   all zero), the times are not centred: the mean is then legitimately part of the total variance. `m.centred` and
+   `m.shift` (c, or 0.0) record what was done, and `show` prints it;
+2. computes the trait side in Float64: the censoring Kaplan–Meier curve, y₁⋆, y₂⋆, D and tr(Y⋆V), whose two
+   covariate terms use the Float64 basis of `w`. Everything that involves the genotypes or the random probes stays
+   Float32 (as `H`), and receives copies in Float32 of D, HHᵀy₁⋆ and DH, and y₁⋆ in the element type of `ỹ`.
+
+The estimates (`h2`, `h2k`, `ϕ`, their standard errors, and what `fit_me!` returns) do not depend on c except through
+rounding. `m.ỹ` and `m.km` are the times as given; `m.kmc` (its `times`), `m.cec`, `m.cec2`, `m.ystar1`, `m.ystar2`
+and `m.HHtystar1` are on the centred scale `ỹ .- m.shift` (the synthetic variables of `ỹ` itself are
+`m.ystar1 .+ m.shift` and `m.ystar2 .+ 2m.shift .* m.ystar1 .+ m.shift^2`). `m.ystar1`, `m.ystar2`, `m.cec` and
+`m.cec2` are stored in the element type of `ỹ`, `m.kmc` with Float64 survival, and `m.trYstarV` (Float64) is set by
+`cvc()` rather than by `fit_me!`. Times must be finite.
+"""
 function cvc(
     ỹ            :: AbstractVector{TT},
     δ            :: Union{Vector{Bool}, BitVector},
@@ -330,6 +464,9 @@ function cvc(
     else
         H = w
     end
+    # model :tte: the trait side in Float64, from the Float64 basis H of the covariates (none when w is zero), on the
+    # times centred at their mean when the covariates span the constant; computed here, while H is still Float64
+    tte = model == :tte ? trait_side_tte(ỹ, δ, codes, iszero(w) ? nothing : H, size(H, 2), T) : nothing
     H         = convert(Matrix{T}, H)
     temp_dir_path = mktempdir(tempdir_parent, cleanup = false)
     isfitted  = [false]
@@ -351,18 +488,26 @@ function cvc(
     h2k_nn       = Vector{T}(undef, K + 1)
     h2kse_nn     = Vector{T}(undef, K + 1)
     Jack_nn   = Matrix{T}(undef, K + 1, J + 1)
-    ystar1    = Vector{T}(undef, N)
-    ystar2    = Vector{T}(undef, N)
     km        = KaplanMeier(ỹ, δ, TS = T)
-    # δ = 1{T ≤ C}: an event at t is not at risk of an observed censoring at t, so it leaves the risk set of the
-    # censoring curve first (censored_first; the default convention biases the curve up after tied times)
-    kmc       = KaplanMeier(ỹ, .!δ, TS = T, censored_first = true)
-    cec = intgrl(kmc)
-    cec2 = intgrl2(kmc)
-    trYstarV  = Vector{T}(undef, 1)
-    HHtystar1 = Vector{T}(undef, N)
-    H̃         = similar(H)
-    d         = Vector{T}(undef, N)
+    trYstarV  = Vector{Float64}(undef, 1)
+    if tte === nothing # a model other than :tte: the trait side of v0.2.2, unchanged
+        ystar1    = Vector{T}(undef, N)
+        ystar2    = Vector{T}(undef, N)
+        # δ = 1{T ≤ C}: an event at t is not at risk of an observed censoring at t, so it leaves the risk set of the
+        # censoring curve first (censored_first; the default convention biases the curve up after tied times)
+        kmc       = KaplanMeier(ỹ, .!δ, TS = T, censored_first = true)
+        cec = intgrl(kmc)
+        cec2 = intgrl2(kmc)
+        HHtystar1 = Vector{T}(undef, N)
+        H̃         = similar(H)
+        d         = Vector{T}(undef, N)
+        centred, shift = false, 0.0
+    else
+        kmc, cec, cec2, ystar1, ystar2 = tte.kmc, tte.cec, tte.cec2, tte.ystar1, tte.ystar2
+        centred, shift = tte.centred, tte.shift
+        trYstarV[1] = tte.trYstarV
+        HHtystar1, H̃, d = tte.HHtystar1, tte.H̃, tte.d # Float32 copies for the genotype side
+    end
     randZ    = Matrix{T}(undef, N, B)
     randZ̃    = Matrix{T}(undef, N, B)
     L̃_0     = zeros(T, K)
@@ -400,24 +545,26 @@ function cvc(
 
     ŨZ̃̃ = similar(Ũ_0)
     trPKₖPYstar_array = Array{T, 3}(undef, 1, 1, K)
-    if codes === nothing
-        synthetic!(ystar1, ystar2, ỹ, δ, kmc, cec, cec2)
-    else
-        synthetic_stratified!(ystar1, ystar2, ỹ, δ, codes; TS = T)
+    if tte === nothing # v0.2.2, unchanged
+        if codes === nothing
+            synthetic!(ystar1, ystar2, ỹ, δ, kmc, cec, cec2)
+        else
+            synthetic_stratified!(ystar1, ystar2, ỹ, δ, codes; TS = T)
+        end
+        ystar1 = convert(Vector{T}, ystar1)
+        ystar2 = convert(Vector{T}, ystar2)
+        d .= ystar2 .- ystar1.^2
+        H̃ .= d .* H
     end
-    ystar1 = convert(Vector{T}, ystar1)
-    ystar2 = convert(Vector{T}, ystar2)
-    d .= ystar2 .- ystar1.^2
-    H̃ .= d .* H
     rand!(Normal(), randZ)
     construct_randZ̃!(randZ̃, H, randZ)
-    update_HHtystar!(HHtystar1, H, ystar1)
+    tte === nothing && update_HHtystar!(HHtystar1, H, ystar1)
 
     cvc{TT, T}(
         ỹ, δ, cr, model, datapath, temp_dir_path, N, Mtotal, C, K, J, B, M, M̃, M_k, M0_k, snpcols, maf_mat_jack,
         isfitted, ϕg, ϕe, ϕ, ϕse, h2, h2se, h2k, h2kse, Jack,
         ϕg_nn, ϕe_nn, ϕ_nn, ϕse_nn, h2_nn, h2se_nn, h2k_nn, h2kse_nn, Jack_nn,
-        ystar1, ystar2, km, kmc, cec, cec2, codes,
+        ystar1, ystar2, km, kmc, cec, cec2, codes, centred, shift,
         ŷ, w, trYstarV,
         H, HHtystar1, H̃, d, randZ, randZ̃,
         L̃_0, L̃, R̃_0, R̃, S̃_0, S̃, F̃_0, F̃, Ṽ_0, Ṽ, 
@@ -507,6 +654,10 @@ function Base.show(io::IO, m::cvc)
         println(io, "Censoring distribution: marginal Kaplan–Meier")
     else
         println(io, "Censoring distribution: Kaplan–Meier within $(length(unique(m.strata))) strata")
+    end
+    if m.model == :tte
+        println(io, m.centred ? "Times centred at their mean, $(@sprintf("%.6g", m.shift))" :
+            "Times not centred: the covariates do not span the constant")
     end
     println(io, "Number of genotypes: $(ngpred(m))")
     sum(m.M0_k) > 0 && println(io, "Genotypes with zero variance in the sample: $(sum(m.M0_k)) (excluded)")

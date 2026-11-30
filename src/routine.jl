@@ -412,6 +412,10 @@ end
 # end
 
 function update_trYstarV!(m::cvc{TT, T}) where {TT, T}
+    # model :tte: cvc() computed tr(Y⋆V) in Float64 (trait_side_tte)
+    m.model == :tte && return m.trYstarV
+
+    # other models: the computation of v0.2.2 in T, unchanged
     # compute trHHᵀD where D = diag y_2^* - diag y_1^* y_1^*ᵀ
     trHHtD = dot(m.H, m.H̃)
     
@@ -419,8 +423,11 @@ function update_trYstarV!(m::cvc{TT, T}) where {TT, T}
     ystar1tHHtystar1 = dot(m.ystar1, m.HHtystar1)
 
     # compute trY⋆V where V = I - W(WᵀW)⁻¹Wᵀ
-    sum!(m.trYstarV, m.ystar2)
-    m.trYstarV .= m.trYstarV .- trHHtD .- ystar1tHHtystar1
+    trYstarV = Vector{T}(undef, 1)
+    sum!(trYstarV, m.ystar2)
+    trYstarV .= trYstarV .- trHHtD .- ystar1tHHtystar1
+    m.trYstarV[1] = trYstarV[1]
+    m.trYstarV
 end
 
 function solve!(m::cvc{TT, T}, swa::solve_working_array, j::Int) where {TT, T}
