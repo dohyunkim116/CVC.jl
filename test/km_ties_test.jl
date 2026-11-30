@@ -136,23 +136,26 @@ end
 
         # cvc() on the example data in data/ (no ties): the censoring curve and the synthetic variables are those of
         # the old convention bit for bit. The fit reads the censoring curve only through ystar1 and ystar2 (and keeps
-        # kmc, cec and cec2), so its estimates are those of the old convention too.
+        # kmc, cec and cec2), so its estimates are those of the old convention too. Since v0.2.3 cvc() builds them in
+        # Float64 from the times centred at their mean (the covariates include an intercept), uc below.
         u = vec(readdlm(joinpath(KT_DATADIR, "u.txt")))
         δ = Bool.(vec(readdlm(joinpath(KT_DATADIR, "delta.txt"))))
         w = readdlm(joinpath(KT_DATADIR, "w.txt"))
         N = length(u)
         @test !kt_hasties(u, δ)
         tmp = mktempdir()
-        kold = KaplanMeier(u, .!δ; TS = Float32)
         m = cvc(u, δ, w, KT_DATADIR, tmp; J = 10)
+        @test m.centred
+        uc = u .- m.shift
+        kold = KaplanMeier(uc, .!δ; TS = Float64)
         @test kt_fields(m.kmc) == kt_fields(kold)
         @test m.cec == CVC.intgrl(kold) && m.cec2 == CVC.intgrl2(kold)
-        @test (m.ystar1, m.ystar2) == kt_leurgans(u, δ, kold)
+        @test (m.ystar1, m.ystar2) == kt_leurgans(uc, δ, kold)
         lev = rand(MersenneTwister(7), 1:3, N)
         m = cvc(u, δ, w, KT_DATADIR, tmp; J = 10, strata = lev)
         for s in 1:3
             idx = findall(==(s), lev)
-            @test (m.ystar1[idx], m.ystar2[idx]) == kt_leurgans(u[idx], δ[idx], KaplanMeier(u[idx], .!δ[idx]; TS = Float32))
+            @test (m.ystar1[idx], m.ystar2[idx]) == kt_leurgans(uc[idx], δ[idx], KaplanMeier(uc[idx], .!δ[idx]; TS = Float64))
         end
     end
 
@@ -187,13 +190,17 @@ end
         u, δ = kt_tied_data(MersenneTwister(20261112), N)
         @test kt_hasties(u, δ)
         tmp = mktempdir()
-        kmc = KaplanMeier(u, .!δ; TS = Float32, censored_first = true)
         Random.seed!(1)
         m = cvc(u, δ, w, KT_DATADIR, tmp; J = 10)
+        # since v0.2.3 the curve is built in Float64 from the times centred at their mean, which keeps their ties
+        @test m.centred
+        uc = u .- m.shift
+        @test length(unique(uc)) == length(unique(u)) && kt_hasties(uc, δ)
+        kmc = KaplanMeier(uc, .!δ; TS = Float64, censored_first = true)
         @test kt_fields(m.kmc) == kt_fields(kmc)
-        @test kt_fields(m.kmc) != kt_fields(KaplanMeier(u, .!δ; TS = Float32))
+        @test kt_fields(m.kmc) != kt_fields(KaplanMeier(uc, .!δ; TS = Float64))
         @test m.cec == CVC.intgrl(kmc) && m.cec2 == CVC.intgrl2(kmc)
-        @test (m.ystar1, m.ystar2) == kt_leurgans(u, δ, kmc)
+        @test (m.ystar1, m.ystar2) == kt_leurgans(uc, δ, kmc)
         Random.seed!(1)
         m1 = cvc(u, δ, w, KT_DATADIR, tmp; J = 10, strata = fill("all", N))
         @test m1.ystar1 == m.ystar1 && m1.ystar2 == m.ystar2
@@ -201,8 +208,8 @@ end
         m3 = cvc(u, δ, w, KT_DATADIR, tmp; J = 10, strata = lev)
         for s in 1:3
             idx = findall(==(s), lev)
-            ks = KaplanMeier(u[idx], .!δ[idx]; TS = Float32, censored_first = true)
-            @test (m3.ystar1[idx], m3.ystar2[idx]) == kt_leurgans(u[idx], δ[idx], ks)
+            ks = KaplanMeier(uc[idx], .!δ[idx]; TS = Float64, censored_first = true)
+            @test (m3.ystar1[idx], m3.ystar2[idx]) == kt_leurgans(uc[idx], δ[idx], ks)
         end
     end
 end

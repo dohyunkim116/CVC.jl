@@ -40,9 +40,10 @@ const STRATA_DATADIR = normpath(joinpath(@__DIR__, "..", "data"))
         @test m.randZ == m0.randZ                   # the stratified path draws no extra random numbers
         for s in 1:3
             idx = findall(==(s), lev)
-            us, ds = u[idx], δ[idx]                 # copies, not views
-            kmc = KaplanMeier(us, .!ds; TS = Float32, censored_first = true)
-            y1 = Vector{Float32}(undef, length(idx))
+            # copies, not views; the times centred as cvc() centres them, and the curve in Float64 (v0.2.3)
+            us, ds = u[idx] .- m.shift, δ[idx]
+            kmc = KaplanMeier(us, .!ds; TS = Float64, censored_first = true)
+            y1 = Vector{Float64}(undef, length(idx))
             y2 = similar(y1)
             CVC.synthetic!(y1, y2, us, ds, kmc, CVC.intgrl(kmc), CVC.intgrl2(kmc))
             @test m.ystar1[idx] == y1
@@ -54,8 +55,9 @@ const STRATA_DATADIR = normpath(joinpath(@__DIR__, "..", "data"))
     @testset "a stratum without censored members keeps the observed values" begin
         labels = ifelse.(δ, "event", "censored")
         m = cvc(u, δ, w, STRATA_DATADIR, tmp; strata = labels)
-        @test m.ystar1[δ] == Float32.(u[δ])
-        @test m.ystar2[δ] == Float32.(u[δ] .^ 2)
+        @test m.centred
+        @test m.ystar1[δ] == u[δ] .- m.shift          # the centred times (v0.2.3), in Float64
+        @test m.ystar2[δ] == (u[δ] .- m.shift) .^ 2
         @test all(isfinite, m.ystar1) && all(isfinite, m.ystar2)
     end
 
