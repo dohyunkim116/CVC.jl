@@ -57,7 +57,7 @@ cf_quiet(f) = with_logger(f, NullLogger())
 cf_shift(m) = hasfield(typeof(m), :shift) ? m.shift : 0.0
 
 # Test A data. n = 2,000; K = 3 partitions of 300, 250 and 200 SNPs; covariates intercept + 2 normal; log time
-# y = 4.2 + 0.05 (w₂ - w₃) + 0.25 (√0.4 g + √0.6 e), independent censoring log C ~ N(4.35, 0.25²) (about 30% censored);
+# y = 4.2 + 0.05 (w₂ - w₃) + 0.25 (√0.4 g + √0.6 e), independent censoring log C ~ N(4.35, 0.25²) (36% censored);
 # strata: 3 random levels.
 function cf_shift_data()
     rng = MersenneTwister(20261130)
@@ -74,7 +74,7 @@ end
 # Test B data: covariates that explain a share s = 0.999 of the centred y₁⋆. n = 800 in 8 groups of 100; K = 2
 # partitions of 300 and 200 SNPs; covariates intercept + indicators of groups 2-8; strata = the groups. The group shifts
 # the event and the censoring time alike (as a birth cohort shifts the age at onset and the age at the end of
-# follow-up): log T = 4 + λγ_group + σ (√0.5 g + √0.5 e) and log C = 4 + λγ_group + σ (0.4 + 0.5 ζ) (about 30%
+# follow-up): log T = 4 + λγ_group + σ (√0.5 g + √0.5 e) and log C = 4 + λγ_group + σ (0.4 + 0.5 ζ) (35%
 # censored), σ = 0.005 (a trait the covariates almost determine, like log age at a visit). Within a stratum the Leurgans
 # y₁⋆ is then λγ_group + the Leurgans transform of σ min(…, …), which does not depend on λ, so s is a known function of
 # λ; λ solves s = 0.999.
