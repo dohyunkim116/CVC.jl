@@ -45,6 +45,11 @@ The covariate matrix should include:
 - Intercept (column of ones) if desired
 - Age, sex, principal components, etc.
 
+When the covariates include an intercept (or otherwise span the constant vector, as indicators of all levels of a
+factor do), `cvc()` subtracts the mean of the times before it computes the censoring distribution and the synthetic
+variables, and it computes this trait side in double precision (since v0.2.3). The estimates do not depend on the
+level of the times; without an intercept the times are used as given. See the docstring of `cvc` for details.
+
 ## Basic Usage
 
 The tutorial examples assume the example data are located in the repository's data folder.
