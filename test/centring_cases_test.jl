@@ -1,0 +1,150 @@
+isdefined(@__MODULE__, :cf_shift_data) || include("centring_fixtures.jl")
+
+# Tests C and D of v0.2.3 and the unchanged path of models other than :tte.
+
+# Leurgans synthetic variables in Float64 from the censoring curve (censored_first) of the times t as given
+function cf_leurgans64(t, δ, strata = nothing)
+    y1, y2 = zeros(length(t)), zeros(length(t))
+    if strata === nothing
+        kmc = KaplanMeier(t, .!δ; TS = Float64, censored_first = true)
+        CVC.synthetic!(y1, y2, t, δ, kmc, CVC.intgrl(kmc), CVC.intgrl2(kmc))
+    else
+        CVC.synthetic_stratified!(y1, y2, t, δ, strata; TS = Float64)
+    end
+    y1, y2
+end
+
+cf_kmfields(km) = (km.nevents, km.ncensor, km.natrisk, km.survival, km.stderr)
+
+@testset "C. centring keeps the order and the ties of the times" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    n = length(d.u)
+
+    @testset "two distinct times that subtracting the mean would merge: an error" begin
+        # 0.5 and the next Float64, 0.5 + 2⁻⁵³: for any mean c in [2.5, 8), 0.5 - c is exact and of size [2, 8), where
+        # the spacing of Float64 is at least 2⁻⁵¹, so 0.5 + 2⁻⁵³ - c rounds back to 0.5 - c
+        u = copy(d.u)
+        u[1], u[2] = 0.5, nextfloat(0.5)
+        c = sum(u) / n
+        @test 2.5 <= c < 8 && u[1] < u[2] && u[1] - c == u[2] - c
+        err = try
+            cvc(u, d.δ, d.w, d.dir, tmp; J = 20)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        msg = sprint(showerror, err)
+        @test occursin("would not keep their order and ties", msg)
+        @test occursin("observations 1 and 2", msg)
+        # without the constant among the covariates the times are not centred, and the same times fit
+        m = cvc(u, d.δ, d.w[:, 2:3], d.dir, tmp; J = 20)
+        @test !m.centred && m.shift == 0.0
+    end
+
+    @testset "whole-number ages on the log scale: many ties, all kept" begin
+        rng = MersenneTwister(20261202)
+        T = clamp.(round.(Int, 58 .+ 7 .* randn(rng, n)), 40, 80)
+        C = rand(rng, 50:75, n)
+        u, δ = log.(Float64.(min.(T, C))), T .<= C
+        @test length(unique(u)) <= 41 && !isempty(intersect(Set(u[δ]), Set(u[.!δ]))) # ties, among them event-censoring
+        for strata in (nothing, d.strata)
+            Random.seed!(1)
+            m = cvc(u, δ, d.w, d.dir, tmp; J = 20, strata = strata)
+            @test m.centred && m.shift == sum(u) / n
+            uc = u .- m.shift
+            @test length(unique(uc)) == length(unique(u)) && sortperm(uc) == sortperm(u) # same ties, same order
+            # the censoring curve of the centred times: the same counts and survival as that of u, times moved by c
+            kmu = KaplanMeier(u, .!δ; TS = Float64, censored_first = true)
+            @test cf_kmfields(m.kmc) == cf_kmfields(kmu)
+            @test m.kmc.times == kmu.times .- m.shift
+            # synthetic variables: those of u moved by the shift rules (y₁⋆ - c, y₂⋆ - 2c y₁⋆ + c²), to rounding
+            y1, y2 = cf_leurgans64(u, δ, strata)
+            @test maximum(abs, m.ystar1 .- (y1 .- m.shift)) < 1e-12
+            @test maximum(abs, m.ystar2 .- (y2 .- 2m.shift .* y1 .+ m.shift^2)) < 1e-11
+            fit_me!(m)
+            @test 0 < m.h2[] < 1 && isfinite(m.h2se[])
+            # and a shift of the tied times leaves the fit as test A requires
+            Random.seed!(1)
+            m100 = cvc(u .+ 100, δ, d.w, d.dir, tmp; J = 20, strata = strata)
+            fit_me!(m100)
+            @test abs(m100.h2[] - m.h2[]) <= 1e-5 && maximum(abs, m100.h2k .- m.h2k) <= 1e-5
+            @test abs(m100.h2se[] / m.h2se[] - 1) <= 1e-4
+        end
+    end
+end
+
+@testset "D. covariates that do not span the constant: the times are not centred" begin
+    d = cf_explained_data()
+    tmp = mktempdir()
+    n = length(d.u)
+    rng = MersenneTwister(20261203)
+
+    @testset "no intercept: not centred, recorded, and tr(Y⋆V) keeps the mean" begin
+        w = randn(rng, n, 2)
+        setprecision(BigFloat, 128) do
+            m = cvc(d.u, d.δ, w, d.dir, tmp; J = 10, strata = d.strata)
+            @test !m.centred && m.shift == 0.0
+            # the synthetic variables of the times as given, in Float64, bit for bit
+            @test (m.ystar1, m.ystar2) == cf_leurgans64(d.u, d.δ, d.strata)
+            @test m.kmc.times == KaplanMeier(d.u, .!d.δ; TS = Float64, censored_first = true).times
+            # tr(Y⋆V) with V of the covariates without the constant: the mean of the times stays in it
+            y1, y2 = cf_ref_synthetic(d.u, d.δ, d.strata)
+            tr = cf_ref_trYstarV(cf_ref_V(w), y1, y2)
+            @test abs(m.trYstarV[1] / tr - 1) <= 1e-10
+            @test tr > 0.9 * sum(abs2, y1) # nearly all of it is the mean²
+            fit_me!(m)
+            @test occursin("Times not centred: the covariates do not span the constant", sprint(show, m))
+        end
+    end
+
+    @testset "no covariates (w = 0): not centred, tr(Y⋆V) = Σ y₂⋆" begin
+        m = cvc(d.u, d.δ, zeros(n, 1), d.dir, tmp; J = 10)
+        @test !m.centred && m.shift == 0.0
+        @test m.trYstarV[1] ≈ sum(m.ystar2) rtol = 1e-14
+    end
+
+    @testset "the constant in the span without a column of ones: centred" begin
+        a = cf_shift_data()
+        tmpa = mktempdir()
+        w2 = [a.w[:, 1] .+ a.w[:, 2] a.w[:, 2] a.w[:, 3]] # the same column space as [1 w₂ w₃]
+        Random.seed!(1)
+        m1 = cvc(a.u, a.δ, a.w, a.dir, tmpa; J = 20)
+        Random.seed!(1)
+        m2 = cvc(a.u, a.δ, w2, a.dir, tmpa; J = 20)
+        @test m1.centred && m2.centred && m1.shift == m2.shift
+        @test first(CVC.constant_in_span(Matrix(svd(w2).U), length(a.u)))
+        fit_me!(m1)
+        fit_me!(m2)
+        @test m2.trYstarV[1] ≈ m1.trYstarV[1] rtol = 1e-12
+        @test abs(m2.h2[] - m1.h2[]) <= 1e-5 && maximum(abs, m2.h2k .- m1.h2k) <= 1e-5
+        # the indicator columns of a grouping, without an intercept, span it too
+        g = [d.strata .== l for l in 1:8]
+        @test first(CVC.constant_in_span(Matrix(svd(Float64.(reduce(hcat, g))).U), n))
+        @test !first(CVC.constant_in_span(Matrix(svd(Float64.(reduce(hcat, g[1:7]))).U), n))
+    end
+end
+
+@testset "a model other than :tte keeps the v0.2.2 trait side" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    Random.seed!(1)
+    m = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 20, model = :other)
+    @test !m.centred && m.shift == 0.0
+    # censoring curve and synthetic variables in Float32 from the times as given
+    kmc = KaplanMeier(d.u, .!d.δ; TS = Float32, censored_first = true)
+    @test m.kmc isa KaplanMeier{Float64, Float32}
+    @test cf_kmfields(m.kmc) == cf_kmfields(kmc) && m.kmc.times == kmc.times
+    y1, y2 = zeros(Float32, length(d.u)), zeros(Float32, length(d.u))
+    CVC.synthetic!(y1, y2, d.u, d.δ, kmc, CVC.intgrl(kmc), CVC.intgrl2(kmc))
+    @test m.ystar1 == y1 && m.ystar2 == y2
+    @test m.d == y2 .- y1 .^ 2
+    fit_me!(m)
+    # tr(Y⋆V) formed in Float32 at the fit, as in v0.2.2
+    t = Vector{Float32}(undef, 1)
+    sum!(t, m.ystar2)
+    t .= t .- dot(m.H, m.H̃) .- dot(m.ystar1, m.HHtystar1)
+    @test m.trYstarV[1] == t[1]
+    @test !occursin("Times", sprint(show, m))
+end

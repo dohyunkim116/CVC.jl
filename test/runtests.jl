@@ -5,4 +5,6 @@ using Test
     include("strata_test.jl")
     include("zero_variance_test.jl")
     include("km_ties_test.jl")
+    include("centring_test.jl")
+    include("centring_cases_test.jl")
 end
