@@ -319,10 +319,10 @@ end
         fit_me!(m) # a completed refit
         @test m.isfitted[1]
         @test occursin("Censored variance component model", sprint(show, m))
-        if model == :tte # a refused call leaves the object as it was: still fitted
+        if model == :tte # a refused call leaves the object as it was: still fitted, its sums still marked used
             m.ystar1[1] += 1e-3
             @test_throws ArgumentError fit_me!(m)
-            @test m.isfitted[1]
+            @test m.isfitted[1] && m.sums_dirty[1]
         end
     end
 end

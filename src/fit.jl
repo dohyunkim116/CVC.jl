@@ -19,16 +19,18 @@
 
 # Repeated calls
 A call on an object that `fit_me!` was called on before (whether that call completed or was interrupted) first sets
-every sum of the genotype side back to zero, so it returns what a fit of a freshly built object returns. The first
-call after `cvc()` has nothing to reset. (Before v0.2.3 a second call added its sums to those of the first.) Each call
-marks the object not fitted when it starts (after the check below) and fitted when it completes, so a call that stops
-part-way leaves `m.isfitted[1] == false`.
+every sum of the genotype side back to zero, so it returns what a fit of the object as `cvc()` built it returns. The
+first call after `cvc()` has nothing to reset. (Before v0.2.3 a second call added its sums to those of the first.) Each
+call marks the object not fitted when it starts (after the check below) and fitted when it completes. After an
+interrupted call `m.isfitted[1]` is false; the estimate fields are those of a completed fit only while it is true.
 
 # Model `:tte`
 `cvc()` computed tr(Y⋆V) and the vector the genotype side uses in place of y₁⋆ (Vy₁⋆, `m.ystar1_geno`) from
 `m.ystar1` and `m.ystar2`. Before any work, `fit_me!` throws an `ArgumentError` if either differs from the values
-`cvc()` computed (an exact comparison with copies that `cvc()` kept); build a new object with `cvc()` instead. For other
-values of `model` there is no such check: `fit_me!` recomputes tr(Y⋆V) from `m.ystar1` and `m.ystar2`, as in v0.2.2.
+`cvc()` computed (an exact comparison with copies that `cvc()` kept); build a new object with `cvc()` instead. A refused
+call leaves the object as it was. For other values of `model` there is no such check: as in v0.2.2, `fit_me!`
+recomputes tr(Y⋆V) from `m.ystar1` and `m.ystar2` and the genotype side uses `m.ystar1` as it is, while D, DH and
+HHᵀy₁⋆ (`m.d`, `m.H̃`, `m.HHtystar1`) stay as `cvc()` computed them.
 """
 function fit_me!(
     m          :: cvc{TT, T};
