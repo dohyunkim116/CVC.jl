@@ -17,35 +17,27 @@
 - `h²_nn::Vector`: a narrow-sense heritability estimate with nonnegative constraints (one-element vector)
 - `h²se_nn::Vector`: block jacknife standard error estimate of h² with nonnegative constraints
 
+# Repeated calls
+A call on an object that `fit_me!` was called on before (whether that call completed or was interrupted) first sets
+every sum of the genotype side back to zero, so it returns what a fit of a freshly built object returns. The first
+call after `cvc()` has nothing to reset. (Before v0.2.3 a second call added its sums to those of the first.)
+
 # Model `:tte`
 `cvc()` computed tr(Y⋆V) and the vector the genotype side uses in place of y₁⋆ (Vy₁⋆, `m.ystar1_geno`) from
 `m.ystar1` and `m.ystar2`. Before any work, `fit_me!` throws an `ArgumentError` if either differs from the values
-`cvc()` computed (an exact comparison with copies that `cvc()` kept); build a new object with `cvc()` instead. A second
-call on the same object starts its sums from zero and returns the same estimates. For other values of `model`,
-`fit_me!` behaves as in v0.2.2: it recomputes tr(Y⋆V) from `m.ystar1` and `m.ystar2`, and a second call adds its sums
-to those of the first.
+`cvc()` computed (an exact comparison with copies that `cvc()` kept); build a new object with `cvc()` instead. For other
+values of `model` there is no such check: `fit_me!` recomputes tr(Y⋆V) from `m.ystar1` and `m.ystar2`, as in v0.2.2.
 """
 function fit_me!(
     m          :: cvc{TT, T};
     sla        ::Bool = false,
     temp_dir_rm::Bool = true
     ) where {TT, T}
-    if m.model == :tte
-        check_trait_side(m)
-        accumulated(m) && reset_accumulators!(m)
-    end
+    begin_fit!(m)
     for k in 1:m.K
         wa = working_array(m, k)
         for j in 1:m.J
-            update_Xₖʲ!(m, wa, k, j, sla)
-            update_L̃!(m, wa, k, j, sla)
-            update_R̃!(m, wa, k, j, sla)
-            update_S̃!(m, wa, k, j)
-            update_F̃!(m, wa, k, j, sla)
-            update_Ṽ!(m, wa, k, j, sla)
-            update_U!(m, wa, k, j, sla)
-            update_Ũ!(m, wa, k, j, sla)
-            update_Q̃!(m, wa, k, j, sla)
+            add_block!(m, wa, k, j, sla)
         end
     end
     update_HHtU_k0!(m)
@@ -90,18 +82,47 @@ function check_trait_side(m::cvc)
     nothing
 end
 
-# Whether fit_me! has added to the sums of the genotype side before (a completed or an interrupted earlier call)
-accumulated(m::cvc) = m.isfitted[1] || !iszero(m.L̃_0) || any(!iszero, m.U_0)
+# The sums that block j of partition k adds, in the order fit_me! has always used
+function add_block!(m::cvc, wa, k::Int, j::Int, sla::Bool) # wa: the working_array of partition k
+    update_Xₖʲ!(m, wa, k, j, sla)
+    update_L̃!(m, wa, k, j, sla)
+    update_R̃!(m, wa, k, j, sla)
+    update_S̃!(m, wa, k, j)
+    update_F̃!(m, wa, k, j, sla)
+    update_Ṽ!(m, wa, k, j, sla)
+    update_U!(m, wa, k, j, sla)
+    update_Ũ!(m, wa, k, j, sla)
+    update_Q̃!(m, wa, k, j, sla)
+    m
+end
 
-# Set the sums of the genotype side back to zero, as cvc() left them, so that a second fit_me! does not add to the first
+# What fit_me! does before any work. Model :tte: refuse a changed trait side. Every model: sums_dirty is set before the
+# first sum is written and only cvc() makes it false, so a call that follows any earlier call (completed, or interrupted
+# at any point, including inside the reset) zeroes every sum first, whatever values the sums hold; the first call after
+# cvc() has nothing to reset.
+function begin_fit!(m::cvc)
+    m.model == :tte && check_trait_side(m)
+    m.sums_dirty[1] && reset_accumulators!(m)
+    m.sums_dirty[1] = true
+    m
+end
+
+# Zero the sums kept for jackknife block j
+function zero_block_sums!(m::cvc{TT, T}, j::Int) where {TT, T}
+    fill!(m.Q̃_kj_array[j], zero(T))
+    fill!(m.U_kj_array[j], zero(T))
+    fill!(m.Ũ_kj_array[j], zero(T))
+    m
+end
+
+# Set every sum of the genotype side back to zero, as cvc() left them: the sums of each block first, then those of the
+# full sample (U_0 and L̃_0 last, as each block writes them first)
 function reset_accumulators!(m::cvc{TT, T}) where {TT, T}
-    for A in (m.L̃_0, m.L̃, m.R̃_0, m.R̃, m.S̃_0, m.S̃, m.F̃_0, m.F̃, m.Ṽ_0, m.Ṽ, m.Q̃_0, m.U_0, m.Ũ_0)
-        fill!(A, zero(T))
-    end
     for j in 1:m.J
-        fill!(m.Q̃_kj_array[j], zero(T))
-        fill!(m.U_kj_array[j], zero(T))
-        fill!(m.Ũ_kj_array[j], zero(T))
+        zero_block_sums!(m, j)
+    end
+    for A in (m.Q̃_0, m.Ũ_0, m.Ṽ_0, m.Ṽ, m.F̃_0, m.F̃, m.S̃_0, m.S̃, m.R̃_0, m.R̃, m.L̃, m.U_0, m.L̃_0)
+        fill!(A, zero(T))
     end
     m
 end

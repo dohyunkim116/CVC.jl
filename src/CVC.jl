@@ -298,6 +298,7 @@ struct cvc{TT <: Real, T <: Real}
     maf_mat_jack:: Matrix{T}
     # parameters
     isfitted    :: Vector{Bool}
+    sums_dirty  :: Vector{Bool}    # true once fit_me! has started adding to the sums of the genotype side; only cvc() makes it false (a later call zeroes them first)
     ϕg          :: Vector{TT}
     ϕe          :: Vector{TT}
     ϕ           :: Vector{TT}
@@ -483,6 +484,7 @@ function cvc(
     H         = convert(Matrix{T}, H)
     temp_dir_path = mktempdir(tempdir_parent, cleanup = false)
     isfitted  = [false]
+    sums_dirty = [false] # cvc() leaves every sum of the genotype side at zero
     ϕg        = Vector{T}(undef, K)
     ϕe        = Vector{T}(undef, 1)
     ϕ         = Vector{T}(undef, K + 1)
@@ -584,7 +586,7 @@ function cvc(
 
     cvc{TT, T}(
         ỹ, δ, cr, model, datapath, temp_dir_path, N, Mtotal, C, K, J, B, M, M̃, M_k, M0_k, snpcols, maf_mat_jack,
-        isfitted, ϕg, ϕe, ϕ, ϕse, h2, h2se, h2k, h2kse, Jack,
+        isfitted, sums_dirty, ϕg, ϕe, ϕ, ϕse, h2, h2se, h2k, h2kse, Jack,
         ϕg_nn, ϕe_nn, ϕ_nn, ϕse_nn, h2_nn, h2se_nn, h2k_nn, h2kse_nn, Jack_nn,
         ystar1, ystar2, ystar1_geno, ystar_built, km, kmc, cec, cec2, codes, centred, shift,
         ŷ, w, trYstarV,
