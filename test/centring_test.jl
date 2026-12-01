@@ -4,8 +4,8 @@ isdefined(@__MODULE__, :cf_shift_data) || include("centring_fixtures.jl")
 # computes the trait side (censoring Kaplan–Meier curve, synthetic variables, D, tr(Y⋆V)) in Float64; the genotype side
 # stays Float32 and receives Vy₁⋆ in place of y₁⋆. Both tests fail on v0.2.2 (commit cd8120a): it formed
 # tr(Y⋆V) = Σ y₂⋆ - y₁⋆ᵀHHᵀy₁⋆ - tr(HHᵀD), a difference of sums of size N × (mean² + the variance W explains), in
-# Float32 from the times as given. Test B also fails at s = 0.999 and 0.9999 on commit 3d43279, whose genotype side
-# received y₁⋆ itself.
+# Float32 from the times as given. Test B's estimate checks also fail at each s on commit 3d43279, whose genotype
+# side received y₁⋆ itself.
 
 # Test A tolerances. The fits of ỹ and ỹ + c see centred times that differ only by Float64 rounding (about 1e-12 of
 # their spread), which reaches the Float32 genotype side only by flipping the last bit (relative 2⁻²⁴ ≈ 6e-8) of a few
