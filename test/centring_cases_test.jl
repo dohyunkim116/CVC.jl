@@ -360,15 +360,19 @@ end
     inspan, rel = CVC.constant_in_span(F.U[:, 1:r], n)
     @test r == 3 && !inspan && rel > CVC.CONSTANT_IN_SPAN_RTOL
     @test CVC.has_constant_column(w) && !CVC.has_constant_column(w[:, 2:4]) && !CVC.has_constant_column(zeros(n, 2))
+    # cvc() reports the rank below the column count, for every model (and nothing else changes)
+    rankmsg = "cvc: w has 4 columns but numerical rank 3; the fit uses the 3 directions with the largest singular " *
+        "values and drops 1"
+    @test_logs (:info, rankmsg) cvc(d.u, d.δ, w, d.dir, tmp; J = 20, model = :other)
     Random.seed!(1)
-    m = cvc(d.u, d.δ, w, d.dir, tmp; J = 20)
+    m = @test_logs (:info, rankmsg) cvc(d.u, d.δ, w, d.dir, tmp; J = 20)
     @test m.centred && m.shift == sum(d.u) / n
     fit_me!(m)
     @test occursin("Times centred at their mean", sprint(show, m))
     # the truncated basis leaves V1 ≠ 0, so without centring the level of the times leaks into the fit (times + 1e4:
     # h2 moved by 3.4e-5 in the review); centred, times shifted by 1e4 give the same estimates, to test A's tolerances
     Random.seed!(1)
-    m4 = cvc(d.u .+ 1e4, d.δ, w, d.dir, tmp; J = 20)
+    m4 = @test_logs (:info, rankmsg) cvc(d.u .+ 1e4, d.δ, w, d.dir, tmp; J = 20)
     fit_me!(m4)
     @test m4.centred
     @test abs(m4.h2[] - m.h2[]) <= 1e-5 && maximum(abs, m4.h2k .- m.h2k) <= 1e-5

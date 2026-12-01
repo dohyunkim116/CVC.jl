@@ -464,12 +464,14 @@ function cvc(
         any(ismissing, strata) && throw(ArgumentError("strata contains missing labels"))
         codes = Vector{Int}(indexin(strata, unique(strata)))
     end
-    # the covariates: an orthonormal Float64 basis H of their column space (none when w is zero). Before any genotype
-    # file is read, since model :tte needs H to decide on the centring of the times
+    # the covariates: an orthonormal Float64 basis H of their column space (none when w is zero), reporting a rank below
+    # the number of columns. Before any genotype file is read, since model :tte needs H to decide on the centring
     if !iszero(w)
         w = convert(Matrix{Float64}, w)
         F        = svd(w)
         r         = rank(Diagonal(F.S))
+        r < size(w, 2) && @info "cvc: w has $(size(w, 2)) columns but numerical rank $r; the fit uses the $r directions " *
+            "with the largest singular values and drops $(size(w, 2) - r)"
         H         = @view(F.U[:, 1:r])
     else
         H = w
