@@ -326,3 +326,23 @@ end
         end
     end
 end
+
+@testset "the checks of the times run before any genotype file is read (model :tte)" begin
+    d = cf_shift_data()
+    nogeno = mktempdir() # no genotype files: reading the first one (G1.fam, by get_N) would throw an AssertionError
+    tmp = mktempdir()
+    @test_throws AssertionError cvc(d.u, d.δ, d.w, nogeno, tmp; J = 20) # valid times: the genotypes are read next
+    for (change!, msg) in ((u -> (u[17] = NaN), "time 17 is not finite"),
+                           (u -> (u[1] = 0.5; u[2] = nextfloat(0.5)), "would not keep their order and ties"))
+        u = copy(d.u)
+        change!(u)
+        err = try
+            cvc(u, d.δ, d.w, nogeno, tmp; J = 20)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError && occursin(msg, sprint(showerror, err))
+    end
+    @test isempty(readdir(tmp)) # and no working directory was made
+end

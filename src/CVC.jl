@@ -224,26 +224,15 @@ function check_centring(ỹ::AbstractVector, ỹc::AbstractVector{Float64}, c::F
 end
 
 """
-    trait_side_tte(ỹ, δ, codes, H, ncolH, T)
+    centre_times(ỹ, H)
 
-The trait side of model `:tte`, in Float64 (v0.2.3). `H` is the orthonormal Float64 basis of the covariates (`nothing`
-when `w` is zero) and `ncolH` the number of columns of its copy in `T`. When the constant vector lies in the span of
-`H` (`constant_in_span`), the times are centred: c = the mean of all of them (events and censored alike) is subtracted,
-after `check_centring`; otherwise c = 0. Then, from the times `ỹ .- c`, all in Float64: the censoring Kaplan–Meier
-curve (`censored_first = true`) and its integrals, the Leurgans synthetic variables y₁⋆ and y₂⋆ (within strata when
-`codes` is given), D = diag(y₂⋆ − y₁⋆²), the residual Vy₁⋆ = y₁⋆ − HHᵀy₁⋆ and HHᵀVy₁⋆ (zero up to rounding), and
-tr(Y⋆V) = ‖Vy₁⋆‖² + Σᵢ dᵢ (1 − (HHᵀ)ᵢᵢ) = Σᵢ y₂⋆ᵢ − y₁⋆ᵀHHᵀy₁⋆ − tr(HHᵀD), with Y⋆ = y₁⋆y₁⋆ᵀ + D and V = I − HHᵀ.
-Returns them in a named tuple, with the copies in `T` of D, HHᵀVy₁⋆ and DH that the genotype side receives (it
-receives Vy₁⋆ in place of y₁⋆; see the docstring of `cvc`).
+Model `:tte`: the checks of the times, which `cvc()` runs before it reads any genotype file, since they can refuse.
+Throws an `ArgumentError` if a time is not finite. When the constant vector lies in the span of `H`, the orthonormal
+Float64 basis of the covariates (`nothing` when there are none; `constant_in_span`), the times are centred:
+c = the mean of all of them (events and censored alike) is subtracted, after `check_centring`; otherwise c = 0.
+Returns `(centred, shift, ỹc)`, with `ỹc` the times in Float64, centred or not.
 """
-function trait_side_tte(
-    ỹ      :: AbstractVector,
-    δ      :: Union{Vector{Bool}, BitVector},
-    codes  :: Union{Nothing, Vector{Int}},
-    H      :: Union{Nothing, AbstractMatrix{Float64}},
-    ncolH  :: Int,
-    ::Type{T}
-    ) where T
+function centre_times(ỹ::AbstractVector, H::Union{Nothing, AbstractMatrix{Float64}})
     N = length(ỹ)
     i = findfirst(t -> !isfinite(t), ỹ)
     i === nothing || throw(ArgumentError("cvc: time $i is not finite; every time must be finite"))
@@ -252,6 +241,30 @@ function trait_side_tte(
     shift = centred ? sum(y) / N : 0.0
     ỹc = centred ? y .- shift : y
     centred && check_centring(ỹ, ỹc, shift)
+    (centred = centred, shift = shift, ỹc = ỹc)
+end
+
+"""
+    trait_side_tte(ỹc, δ, codes, H, ncolH, T)
+
+The trait side of model `:tte`, in Float64 (v0.2.3), from the times `ỹc` as `centre_times` returned them (centred or
+not). `H` is the orthonormal Float64 basis of the covariates (`nothing` when `w` is zero) and `ncolH` the number of
+columns of its copy in `T`. From the times `ỹc`, all in Float64: the censoring Kaplan–Meier
+curve (`censored_first = true`) and its integrals, the Leurgans synthetic variables y₁⋆ and y₂⋆ (within strata when
+`codes` is given), D = diag(y₂⋆ − y₁⋆²), the residual Vy₁⋆ = y₁⋆ − HHᵀy₁⋆ and HHᵀVy₁⋆ (zero up to rounding), and
+tr(Y⋆V) = ‖Vy₁⋆‖² + Σᵢ dᵢ (1 − (HHᵀ)ᵢᵢ) = Σᵢ y₂⋆ᵢ − y₁⋆ᵀHHᵀy₁⋆ − tr(HHᵀD), with Y⋆ = y₁⋆y₁⋆ᵀ + D and V = I − HHᵀ.
+Returns them in a named tuple, with the copies in `T` of D, HHᵀVy₁⋆ and DH that the genotype side receives (it
+receives Vy₁⋆ in place of y₁⋆; see the docstring of `cvc`).
+"""
+function trait_side_tte(
+    ỹc     :: Vector{Float64},
+    δ      :: Union{Vector{Bool}, BitVector},
+    codes  :: Union{Nothing, Vector{Int}},
+    H      :: Union{Nothing, AbstractMatrix{Float64}},
+    ncolH  :: Int,
+    ::Type{T}
+    ) where T
+    N = length(ỹc)
     kmc = KaplanMeier(ỹc, .!δ; TS = Float64, censored_first = true)
     cec, cec2 = intgrl(kmc), intgrl2(kmc)
     ystar1, ystar2 = Vector{Float64}(undef, N), Vector{Float64}(undef, N)
@@ -271,7 +284,7 @@ function trait_side_tte(
         H̃ .= d .* H
     end
     trYstarV = sum(abs2, Vystar1) + sum(d) - dot(d, lev)
-    (kmc = kmc, cec = cec, cec2 = cec2, ystar1 = ystar1, ystar2 = ystar2, centred = centred, shift = shift,
+    (kmc = kmc, cec = cec, cec2 = cec2, ystar1 = ystar1, ystar2 = ystar2,
      trYstarV = trYstarV, Vystar1 = Vystar1, d = convert(Vector{T}, d), HHtystar1 = convert(Vector{T}, HHtVystar1),
      H̃ = H̃)
 end
@@ -439,6 +452,19 @@ function cvc(
         any(ismissing, strata) && throw(ArgumentError("strata contains missing labels"))
         codes = Vector{Int}(indexin(strata, unique(strata)))
     end
+    # the covariates: an orthonormal Float64 basis H of their column space (none when w is zero). Before any genotype
+    # file is read, since model :tte needs H to decide on the centring of the times
+    if !iszero(w)
+        w = convert(Matrix{Float64}, w)
+        F        = svd(w)
+        r         = rank(Diagonal(F.S))
+        H         = @view(F.U[:, 1:r])
+    else
+        H = w
+    end
+    # model :tte: the checks of the times (finite; centring and its check), which can refuse, before any genotype file
+    # is read
+    times = model == :tte ? centre_times(ỹ, iszero(w) ? nothing : H) : nothing
     T        = Float32
     N        = get_N(datapath)
     K        = filter(contains(r"G\d+.bed"), readdir(datapath)) |> length
@@ -470,17 +496,9 @@ function cvc(
     minimum(M̃) >= 1 || throw(ArgumentError("a jackknife leave-one-block-out set has no SNP with nonzero variance"))
     maf_mat_jack = Matrix{T}(undef, K, J + 1)
     ŷ        = Vector{TT}(undef, N)
-    if !iszero(w)
-        w = convert(Matrix{Float64}, w)
-        F        = svd(w)
-        r         = rank(Diagonal(F.S))
-        H         = @view(F.U[:, 1:r])
-    else
-        H = w
-    end
-    # model :tte: the trait side in Float64, from the Float64 basis H of the covariates (none when w is zero), on the
-    # times centred at their mean when the covariates span the constant; computed here, while H is still Float64
-    tte = model == :tte ? trait_side_tte(ỹ, δ, codes, iszero(w) ? nothing : H, size(H, 2), T) : nothing
+    # model :tte: the trait side in Float64, from the times as centre_times left them and the Float64 basis H of the
+    # covariates (none when w is zero); computed here, while H is still Float64
+    tte = model == :tte ? trait_side_tte(times.ỹc, δ, codes, iszero(w) ? nothing : H, size(H, 2), T) : nothing
     H         = convert(Matrix{T}, H)
     temp_dir_path = mktempdir(tempdir_parent, cleanup = false)
     isfitted  = [false]
@@ -524,7 +542,7 @@ function cvc(
         ystar1, ystar2 = convert(Vector{TT}, tte.ystar1), convert(Vector{TT}, tte.ystar2)
         ystar1_geno = convert(Vector{TT}, tte.Vystar1)
         ystar_built = (copy(ystar1), copy(ystar2)) # what tr(Y⋆V) and Vy₁⋆ were computed from (fit_me! checks them)
-        centred, shift = tte.centred, tte.shift
+        centred, shift = times.centred, times.shift
         trYstarV[1] = tte.trYstarV
         HHtystar1, H̃, d = tte.HHtystar1, tte.H̃, tte.d # Float32 copies for the genotype side
     end
