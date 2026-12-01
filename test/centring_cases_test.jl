@@ -37,7 +37,9 @@ cf_kmfields(km) = (km.nevents, km.ncensor, km.natrisk, km.survival, km.stderr)
         @test err isa ArgumentError
         msg = sprint(showerror, err)
         @test occursin("would not keep their order and ties", msg)
-        @test occursin("observations 1 and 2", msg)
+        @test occursin("observations 1 and 2", msg) && occursin("c = $c", msg)
+        # no individual time in the message (the project prints none): neither time, nor either centred time
+        @test !any(t -> occursin(string(t), msg), (u[1], u[2], u[1] - c, u[2] - c))
         # without the constant among the covariates the times are not centred, and the same times fit
         m = cvc(u, d.δ, d.w[:, 2:3], d.dir, tmp; J = 20)
         @test !m.centred && m.shift == 0.0

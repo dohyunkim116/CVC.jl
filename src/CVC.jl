@@ -207,7 +207,8 @@ end
 
 Throw an `ArgumentError` unless the centred times `ỹc` (`ỹ .- c` in Float64) have exactly the order and the ties of
 the times `ỹ`, on which the censoring Kaplan–Meier curve depends. Subtracting a constant in Float64 is monotone, so the
-only possible change is that two distinct times become equal.
+only possible change is that two distinct times become equal. The message names the two observations (their indices)
+and c, but no individual time.
 """
 function check_centring(ỹ::AbstractVector, ỹc::AbstractVector{Float64}, c::Float64)
     p = sortperm(ỹ)
@@ -215,9 +216,9 @@ function check_centring(ỹ::AbstractVector, ỹc::AbstractVector{Float64}, c::F
         a, b = p[i], p[i + 1]
         (ỹ[a] == ỹ[b] ? ỹc[a] == ỹc[b] : ỹc[a] < ỹc[b]) && continue
         throw(ArgumentError("cvc: subtracting the mean of the times, c = $c, would not keep their order and ties: " *
-            "observations $a and $b, with times $(ỹ[a]) and $(ỹ[b]), would become $(ỹc[a]) and $(ỹc[b]). The censoring " *
-            "Kaplan–Meier curve depends on the order and the ties of the times, so cvc() does not centre them. Times " *
-            "this close differ only by rounding: round them (for example to 1e-9) before calling cvc()"))
+            "observations $a and $b have distinct times that would become equal. The censoring Kaplan–Meier curve " *
+            "depends on the order and the ties of the times, so cvc() does not centre them. Times this close differ " *
+            "only by rounding: round them (for example to 1e-9) before calling cvc()"))
     end
     nothing
 end
