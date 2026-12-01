@@ -209,3 +209,22 @@ const CF_EST_FIELDS = (:ϕ, :ϕse, :h2, :h2se, :h2k, :h2kse, :Jack, :ϕ_nn, :ϕs
     @test r2 == r1
     @test [getfield(m, f) for f in CF_EST_FIELDS] == e1
 end
+
+@testset "a time that is not finite: the error names the observation, not the value" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    for bad in (Inf, -Inf, NaN)
+        u = copy(d.u)
+        u[17] = bad
+        err = try
+            cvc(u, d.δ, d.w, d.dir, tmp; J = 20)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        msg = sprint(showerror, err)
+        @test occursin("time 17 is not finite", msg)
+        @test !occursin(string(bad), msg) && !occursin("Inf", msg) && !occursin("NaN", msg)
+    end
+end

@@ -246,7 +246,7 @@ function trait_side_tte(
     ) where T
     N = length(ỹ)
     i = findfirst(t -> !isfinite(t), ỹ)
-    i === nothing || throw(ArgumentError("cvc: time $i is $(ỹ[i]); every time must be finite"))
+    i === nothing || throw(ArgumentError("cvc: time $i is not finite; every time must be finite"))
     y = convert(Vector{Float64}, ỹ)
     centred = first(constant_in_span(H, N))
     shift = centred ? sum(y) / N : 0.0
