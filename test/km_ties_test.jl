@@ -136,7 +136,7 @@ end
 
         # cvc() on the example data in data/ (no ties): the censoring curve and the synthetic variables are those of
         # the old convention bit for bit. The fit reads the censoring curve only through ystar1 and ystar2 (and keeps
-        # kmc, cec and cec2), so its estimates are those of the old convention too. Since v0.2.3 cvc() builds them in
+        # kmc, cec and cec2), so its estimates are those of the old convention too. Since v0.3.0 cvc() builds them in
         # Float64 from the times centred at their mean (the covariates include an intercept), uc below.
         u = vec(readdlm(joinpath(KT_DATADIR, "u.txt")))
         δ = Bool.(vec(readdlm(joinpath(KT_DATADIR, "delta.txt"))))
@@ -192,7 +192,7 @@ end
         tmp = mktempdir()
         Random.seed!(1)
         m = cvc(u, δ, w, KT_DATADIR, tmp; J = 10)
-        # since v0.2.3 the curve is built in Float64 from the times centred at their mean, which keeps their ties
+        # since v0.3.0 the curve is built in Float64 from the times centred at their mean, which keeps their ties
         @test m.centred
         uc = u .- m.shift
         @test length(unique(uc)) == length(unique(u)) && kt_hasties(uc, δ)

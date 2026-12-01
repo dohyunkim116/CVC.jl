@@ -1,6 +1,6 @@
 isdefined(@__MODULE__, :cf_shift_data) || include("centring_fixtures.jl")
 
-# Tests C and D of v0.2.3, the unchanged path of models other than :tte, and, for model :tte, the genotype side's
+# Tests C and D of v0.3.0, the unchanged path of models other than :tte, and, for model :tte, the genotype side's
 # Vy₁⋆ and fit_me!'s check of the trait side that cvc() fixed (decision 96).
 
 # Leurgans synthetic variables in Float64 from the censoring curve (censored_first) of the times t as given

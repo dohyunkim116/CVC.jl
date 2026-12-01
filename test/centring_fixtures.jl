@@ -1,6 +1,6 @@
 using CVC, Test, Random, LinearAlgebra, Statistics, Logging
 
-# Simulated data and references for the tests of v0.2.3 (centring of the times and the Float64 trait side of model
+# Simulated data and references for the tests of v0.3.0 (centring of the times and the Float64 trait side of model
 # :tte): centring_test.jl (tests A and B) and centring_cases_test.jl (tests C, D and other models). All data are
 # synthetic and written to temporary directories.
 
@@ -53,7 +53,7 @@ end
 
 cf_quiet(f) = with_logger(f, NullLogger())
 
-# The constant subtracted by cvc() (0.0 on versions before v0.2.3, which did not centre)
+# The constant subtracted by cvc() (0.0 on versions before v0.3.0, which did not centre)
 cf_shift(m) = hasfield(typeof(m), :shift) ? m.shift : 0.0
 
 # Test A data. n = 2,000; K = 3 partitions of 300, 250 and 200 SNPs; covariates intercept + 2 normal; log time

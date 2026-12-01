@@ -40,7 +40,7 @@ const STRATA_DATADIR = normpath(joinpath(@__DIR__, "..", "data"))
         @test m.randZ == m0.randZ                   # the stratified path draws no extra random numbers
         for s in 1:3
             idx = findall(==(s), lev)
-            # copies, not views; the times centred as cvc() centres them, and the curve in Float64 (v0.2.3)
+            # copies, not views; the times centred as cvc() centres them, and the curve in Float64 (v0.3.0)
             us, ds = u[idx] .- m.shift, δ[idx]
             kmc = KaplanMeier(us, .!ds; TS = Float64, censored_first = true)
             y1 = Vector{Float64}(undef, length(idx))
@@ -56,7 +56,7 @@ const STRATA_DATADIR = normpath(joinpath(@__DIR__, "..", "data"))
         labels = ifelse.(δ, "event", "censored")
         m = cvc(u, δ, w, STRATA_DATADIR, tmp; strata = labels)
         @test m.centred
-        @test m.ystar1[δ] == u[δ] .- m.shift          # the centred times (v0.2.3), in Float64
+        @test m.ystar1[δ] == u[δ] .- m.shift          # the centred times (v0.3.0), in Float64
         @test m.ystar2[δ] == (u[δ] .- m.shift) .^ 2
         @test all(isfinite, m.ystar1) && all(isfinite, m.ystar2)
     end

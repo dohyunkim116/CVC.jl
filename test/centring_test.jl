@@ -1,6 +1,6 @@
 isdefined(@__MODULE__, :cf_shift_data) || include("centring_fixtures.jl")
 
-# Tests A and B of v0.2.3. cvc() (model :tte) centres the times at their mean when the covariates span the constant and
+# Tests A and B of v0.3.0. cvc() (model :tte) centres the times at their mean when the covariates span the constant and
 # computes the trait side (censoring Kaplan–Meier curve, synthetic variables, D, tr(Y⋆V)) in Float64; the genotype side
 # stays Float32 and receives Vy₁⋆ in place of y₁⋆. Both tests fail on v0.2.2 (commit cd8120a): it formed
 # tr(Y⋆V) = Σ y₂⋆ - y₁⋆ᵀHHᵀy₁⋆ - tr(HHᵀD), a difference of sums of size N × (mean² + the variance W explains), in
@@ -25,7 +25,7 @@ const CF_TOL_SE = 1e-4  # relative, h2se and h2kse
                 Random.seed!(1)
                 m = cvc(d.u .+ c, d.δ, d.w, d.dir, tmp; J = 20, strata = strata)
                 fit_me!(m)
-                if hasfield(typeof(m), :shift) # v0.2.3: the times were centred at their mean
+                if hasfield(typeof(m), :shift) # v0.3.0: the times were centred at their mean
                     @test m.centred
                     @test m.shift == sum(d.u .+ c) / n
                     @test occursin("Times centred at their mean", sprint(show, m))
@@ -49,12 +49,12 @@ end
 # Test B tolerances. The synthetic variables, D and tr(Y⋆V) are Float64: against the BigFloat reference they agree to
 # rounding (at s = 0.999 measured 3e-17, 3e-16, 2e-16 and 5e-16 relative; v0.2.2: 2.4e-7, 9.5e-7, 2.8e-6 and 1.4e-3).
 # The estimates carry the rounding of the Float32 genotype side. Each genetic right-hand side r_k = tr(VKₖVY⋆) is formed
-# there as yᵀKₖy - 2yᵀKₖHHᵀy + yᵀHHᵀKₖHHᵀy (+ D terms) with y the vector it receives. Since v0.2.3 (decision 96) that is
+# there as yᵀKₖy - 2yᵀKₖHHᵀy + yᵀHHᵀKₖHHᵀy (+ D terms) with y the vector it receives. Since v0.3.0 (decision 96) that is
 # Vy₁⋆, so HHᵀy ≈ 0 and r_k is a single quadratic form with a relative rounding error of order 10 × 2⁻²⁴ ≈ 6e-7, whatever
 # the share s of y₁⋆ that W explains; the Gram matrix is good to about 5e-8 relative (condition number 11 here). With
 # ∂h2/∂log r_k ≤ 0.7 in this fixture, |δh2| ≲ 2 × 0.7 × 6e-7 + 11 × 5e-8 ≈ 1.4e-6, and 5e-6 leaves a margin for other
-# BLAS kernels (measured 1.5e-7 for h2 and 1.8e-7 for h2k at each s). With y = y₁⋆ instead (v0.2.3 before decision 96,
-# commit 3d43279) the three terms are about ρ = 1/(1 - s) times larger than r_k, and the error grows with ρ: 1.6e-5,
+# BLAS kernels (measured 1.5e-7 for h2 and 1.8e-7 for h2k at each s). With y = y₁⋆ instead (commit 3d43279, before
+# decision 96) the three terms are about ρ = 1/(1 - s) times larger than r_k, and the error grows with ρ: 1.6e-5,
 # 1.5e-4 and 1.6e-3 at s = 0.99, 0.999 and 0.9999 (v0.2.2 at s = 0.999: 3.3e-3).
 const CF_TOL_SYN = 1e-12 # absolute, synthetic variables and D (centred scale, values of order 0.2)
 const CF_TOL_TR = 1e-10  # relative, tr(Y⋆V)

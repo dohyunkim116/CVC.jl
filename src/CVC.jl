@@ -257,7 +257,7 @@ end
 """
     trait_side_tte(ỹc, δ, codes, H, ncolH, T)
 
-The trait side of model `:tte`, in Float64 (v0.2.3), from the times `ỹc` as `centre_times` returned them (centred or
+The trait side of model `:tte`, in Float64 (v0.3.0), from the times `ỹc` as `centre_times` returned them (centred or
 not). `H` is the orthonormal Float64 basis of the covariates (`nothing` when `w` is zero) and `ncolH` the number of
 columns of its copy in `T`. From the times `ỹc`, all in Float64: the censoring Kaplan–Meier
 curve (`censored_first = true`) and its integrals, the Leurgans synthetic variables y₁⋆ and y₂⋆ (within strata when
@@ -347,7 +347,7 @@ struct cvc{TT <: Real, T <: Real}
     ystar_built :: Tuple{Vector{TT}, Vector{TT}} # model :tte: copies of ystar1 and ystar2 as cvc() computed them (fit_me! refuses if they changed); other models: empty
     # KM objects
     km          :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of phenotype distn (of ỹ as given)
-    kmc         :: KaplanMeier     # Kaplan-Meier estimate of censoring distn (censored_first = true); model :tte: of ỹ .- shift, survival in Float64
+    kmc         :: KaplanMeier     # Kaplan-Meier estimate of censoring distn (censored_first = true); model :tte: of ỹ .- shift, times and survival in Float64 (also when ỹ is Float32)
     cec         :: Vector{TT}      # compensation term ∫ᵗʲ G(t) / (1 - G(t)) dt in first moment Leurgan's method
     cec2        :: Vector{TT}      # compensation term ∫ᵗʲ 2tG(t) / (1 - G(t)) dt in second moment Leurgan's method
     strata      :: Union{Nothing, Vector{Int}} # stratum codes when the censoring distribution is estimated within strata
@@ -408,7 +408,7 @@ the partitioned PLINK genotypes `G1.bed`, ..., `GK.bed` in `datapath`, and worki
 - `strata`: stratum labels, one per observation: the censoring distribution is then estimated by Kaplan–Meier within
   each level instead of once for the whole sample.
 
-# Centring and precision of the trait side (v0.2.3, model `:tte`)
+# Centring and precision of the trait side (v0.3.0, model `:tte`)
 The fit sees the trait only through V Y⋆ V, with Y⋆ = y₁⋆y₁⋆ᵀ + D, D = diag(y₂⋆ − y₁⋆²) and V = I − W(WᵀW)⁻¹Wᵀ. When the
 covariates span the constant vector, subtracting a constant c from every time leaves V Y⋆ V unchanged: the censoring
 Kaplan–Meier curve depends only on the order and the ties of the times, y₁⋆ becomes y₁⋆ − c, y₂⋆ becomes
@@ -439,7 +439,7 @@ rounding. `m.ỹ` and `m.km` are the times as given; `m.kmc` (its `times`), `m.c
 are on the centred scale `ỹ .- m.shift` (the synthetic variables of `ỹ` itself are `m.ystar1 .+ m.shift` and
 `m.ystar2 .+ 2m.shift .* m.ystar1 .+ m.shift^2`). `m.ystar1_geno` is Vy₁⋆, and `m.HHtystar1` is HHᵀVy₁⋆ (both do not
 depend on c). `m.ystar1`, `m.ystar2`, `m.ystar1_geno`, `m.cec` and `m.cec2` are stored in the element type of `ỹ`,
-`m.kmc` with Float64 survival, and `m.trYstarV` (Float64) is set by `cvc()` rather than by `fit_me!`. `m.ystar_built`
+`m.kmc` with Float64 times and survival (Float64 times also when `ỹ` is Float32), and `m.trYstarV` (Float64) is set by `cvc()` rather than by `fit_me!`. `m.ystar_built`
 holds copies of `m.ystar1` and `m.ystar2`: `fit_me!` refuses to fit if they were changed, since tr(Y⋆V) and Vy₁⋆ were
 computed from them. Times must be finite. For other values of `model`, `m.ystar1_geno` is `m.ystar1` itself (the same
 array) and `m.ystar_built` is empty.
