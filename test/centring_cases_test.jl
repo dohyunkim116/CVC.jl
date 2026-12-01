@@ -198,7 +198,7 @@ const CF_EST_FIELDS = (:ϕ, :ϕse, :h2, :h2se, :h2k, :h2kse, :Jack, :ϕ_nn, :ϕs
         msg = sprint(showerror, err)
         @test occursin("m.$name differs from the values cvc() computed", msg)
         @test occursin("tr(Y⋆V)", msg) && occursin("build a new object with cvc()", msg)
-        @test !m.isfitted[1] && iszero(m.L̃_0) && iszero(m.U_0) # nothing was computed
+        @test !m.isfitted[1] && !m.sums_dirty[1] && iszero(m.L̃_0) && iszero(m.U_0) # nothing was computed
     end
     # an untouched object fits twice in a row with identical results (the second fit starts its sums from zero)
     Random.seed!(1)
@@ -208,6 +208,82 @@ const CF_EST_FIELDS = (:ϕ, :ϕse, :h2, :h2se, :h2k, :h2kse, :Jack, :ϕ_nn, :ϕs
     r2 = fit_me!(m)
     @test r2 == r1
     @test [getfield(m, f) for f in CF_EST_FIELDS] == e1
+end
+
+cf_estimates(m) = [copy(getfield(m, f)) for f in CF_EST_FIELDS]
+
+@testset "a second fit of a model other than :tte equals the first" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    Random.seed!(1)
+    m = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 20, model = :other)
+    r1 = fit_me!(m)
+    e1 = cf_estimates(m)
+    r2 = fit_me!(m)
+    @test r2 == r1
+    @test cf_estimates(m) == e1
+end
+
+# An interrupted fit_me! call, emulated with the steps it takes: begin_fit!, then add_block! for each block of each
+# partition in turn; nblocks blocks are done when the call stops
+function cf_interrupted_fit!(m, nblocks)
+    CVC.begin_fit!(m)
+    done = 0
+    for k in 1:m.K
+        wa = CVC.working_array(m, k)
+        for j in 1:m.J
+            done == nblocks && return m
+            CVC.add_block!(m, wa, k, j, false)
+            done += 1
+        end
+    end
+    m
+end
+
+@testset "a fit after an interrupted one equals a fit of a fresh object (every model)" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    n = length(d.u)
+    fresh(w, model) = (Random.seed!(1); cvc(d.u, d.δ, w, d.dir, tmp; J = 20, model = model))
+    for model in (:tte, :other)
+        # (a) a call interrupted in the first block after update_F̃!, before update_Ṽ! and update_U!. With w = 0 the only
+        # sum it leaves is F̃_0 (L̃, R̃, S̃ and Ṽ stay exactly zero); with an intercept only, L̃_0 is a rounding residue.
+        for w in (zeros(n, 1), ones(n, 1))
+            ref = fresh(w, model)
+            fit_me!(ref)
+            m = fresh(w, model)
+            CVC.begin_fit!(m)
+            wa = CVC.working_array(m, 1)
+            CVC.update_Xₖʲ!(m, wa, 1, 1, false)
+            CVC.update_L̃!(m, wa, 1, 1, false)
+            CVC.update_R̃!(m, wa, 1, 1, false)
+            CVC.update_S̃!(m, wa, 1, 1)
+            CVC.update_F̃!(m, wa, 1, 1, false)
+            @test !iszero(m.F̃_0) && iszero(m.U_0) && !m.isfitted[1]
+            fit_me!(m)
+            @test cf_estimates(m) == cf_estimates(ref)
+        end
+        # (b) a first call interrupted inside its loop (partition 1 and 5 blocks of partition 2), then a second call
+        # interrupted inside its reset after zeroing the sums of blocks 1-3. Before decision 97 the reset zeroed L̃_0
+        # and U_0 first, which left a state with no completed fit and both at zero: emulated as well.
+        ref = fresh(d.w, model)
+        fit_me!(ref)
+        for zero_full_sample_first in (false, true)
+            m = fresh(d.w, model)
+            cf_interrupted_fit!(m, m.J + 5)
+            if zero_full_sample_first
+                fill!(m.L̃_0, 0)
+                fill!(m.U_0, 0)
+            end
+            for j in 1:3
+                CVC.zero_block_sums!(m, j)
+            end
+            @test m.sums_dirty[1] && !m.isfitted[1] && !iszero(m.Q̃_kj_array[m.J])
+            zero_full_sample_first && @test iszero(m.L̃_0) && iszero(m.U_0)
+            fit_me!(m)
+            @test cf_estimates(m) == cf_estimates(ref)
+        end
+    end
 end
 
 @testset "a time that is not finite: the error names the observation, not the value" begin
