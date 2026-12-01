@@ -19,10 +19,11 @@
 
 # Repeated calls
 A call on an object that `fit_me!` was called on before (whether that call completed or was interrupted) first sets
-every sum of the genotype side back to zero, so it returns what a fit of the object as `cvc()` built it returns. The
-first call after `cvc()` has nothing to reset. (Before v0.3.0 a second call added its sums to those of the first.) Each
-call marks the object not fitted when it starts (after the check below) and fitted when it completes. After an
-interrupted call `m.isfitted[1]` is false; the estimate fields are those of a completed fit only while it is true.
+every sum of the genotype side back to zero, as `cvc()` left them, so on an unchanged object it returns what its first
+call returned. The first call after `cvc()` has nothing to reset. (Before v0.3.0 a second call added its sums to those
+of the first.) Each call marks the object not fitted when it starts (after the check below) and fitted when it
+completes. After an interrupted call `m.isfitted[1]` is false; the estimate fields are those of a completed fit only
+while it is true.
 
 # Model `:tte`
 `cvc()` computed tr(Y⋆V) and the vector the genotype side uses in place of y₁⋆ (Vy₁⋆, `m.ystar1_geno`) from

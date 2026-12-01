@@ -420,7 +420,7 @@ end
         fit_me!(a; sla = true)
         fit_me!(b)
         # the same genotype products, summed in other orders by SnpLinAlg's kernels (measured: 2.2e-8 for the
-        # estimates, 8.9e-7 relative for the standard errors)
+        # estimates, about 1e-6 relative for the standard errors)
         @test abs(a.h2[] - b.h2[]) <= CF_TOL_ROUND_EST && maximum(abs, a.h2k .- b.h2k) <= CF_TOL_ROUND_EST
         @test abs(a.h2se[] / b.h2se[] - 1) <= CF_TOL_ROUND_SE && maximum(abs, a.h2kse ./ b.h2kse .- 1) <= CF_TOL_ROUND_SE
     end
