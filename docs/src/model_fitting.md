@@ -47,8 +47,12 @@ The covariate matrix should include:
 
 When the covariates include an intercept (or otherwise span the constant vector, as indicators of all levels of a
 factor do), `cvc()` subtracts the mean of the times before it computes the censoring distribution and the synthetic
-variables, and it computes this trait side in double precision (since v0.2.3). The estimates do not depend on the
-level of the times; without an intercept the times are used as given. See the docstring of `cvc` for details.
+variables, and it computes this trait side in double precision (since v0.2.3). The single-precision genotype side
+then receives the first synthetic variable's residual on the covariates rather than the variable itself, which leaves
+the estimates unchanged in exact arithmetic but keeps the part the covariates explain out of its sums. The estimates do
+not depend on the level of the times; without an intercept the times are used as given. Since the trait side is fixed
+when the object is built, `fit_me!` refuses to fit an object whose synthetic variables were changed afterwards. See
+the docstrings of `cvc` and `fit_me!` for details.
 
 ## Basic Usage
 
