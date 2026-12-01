@@ -378,3 +378,50 @@ end
     @test abs(m4.h2[] - m.h2[]) <= 1e-5 && maximum(abs, m4.h2k .- m.h2k) <= 1e-5
     @test abs(m4.h2se[] / m.h2se[] - 1) <= 1e-4 && maximum(abs, m4.h2kse ./ m.h2kse .- 1) <= 1e-4
 end
+
+# Tolerances of the next two tests: test A's, for the same reason. The two fits compared differ only in how the Float32
+# genotype side rounds and sums the same quantities, which moves the estimates by well under 1e-6 and the jackknife
+# standard errors by under 1e-5 of their value.
+const CF_TOL_ROUND_EST = 1e-5 # absolute, h2 and h2k
+const CF_TOL_ROUND_SE = 1e-4  # relative, h2se and h2kse
+
+@testset "Float32 times against the same times in Float64 (model :tte)" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    u32 = Float32.(d.u)
+    for strata in (nothing, d.strata)
+        Random.seed!(1)
+        a = cvc(u32, d.δ, d.w, d.dir, tmp; J = 20, strata = strata)
+        Random.seed!(1)
+        b = cvc(Float64.(u32), d.δ, d.w, d.dir, tmp; J = 20, strata = strata)
+        # the trait side is computed in Float64 from the same values: identical, with Float64 censoring-curve times
+        @test a.centred && b.centred && a.shift == b.shift
+        @test eltype(a.kmc.times) == Float64 && a.kmc.times == b.kmc.times && a.kmc.survival == b.kmc.survival
+        @test a.trYstarV == b.trYstarV
+        # the genotype side receives Vy₁⋆ in the element type of the times: rounded to Float32 here
+        @test eltype(a.ystar1_geno) == Float32 && a.ystar1_geno == Float32.(b.ystar1_geno)
+        fit_me!(a)
+        fit_me!(b)
+        # not bit-identical: Vy₁⋆ rounded to Float32, and Float32 BLAS sums in place of the mixed Float32-Float64 ones
+        # (measured: 1.3e-7 for the estimates, 4.2e-6 relative for the standard errors)
+        @test abs(a.h2[] - b.h2[]) <= CF_TOL_ROUND_EST && maximum(abs, a.h2k .- b.h2k) <= CF_TOL_ROUND_EST
+        @test abs(a.h2se[] / b.h2se[] - 1) <= CF_TOL_ROUND_SE && maximum(abs, a.h2kse ./ b.h2kse .- 1) <= CF_TOL_ROUND_SE
+    end
+end
+
+@testset "sla = true against sla = false (model :tte)" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    for strata in (nothing, d.strata)
+        Random.seed!(1)
+        a = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 20, strata = strata)
+        Random.seed!(1)
+        b = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 20, strata = strata)
+        fit_me!(a; sla = true)
+        fit_me!(b)
+        # the same genotype products, summed in other orders by SnpLinAlg's kernels (measured: 2.2e-8 for the
+        # estimates, 8.9e-7 relative for the standard errors)
+        @test abs(a.h2[] - b.h2[]) <= CF_TOL_ROUND_EST && maximum(abs, a.h2k .- b.h2k) <= CF_TOL_ROUND_EST
+        @test abs(a.h2se[] / b.h2se[] - 1) <= CF_TOL_ROUND_SE && maximum(abs, a.h2kse ./ b.h2kse .- 1) <= CF_TOL_ROUND_SE
+    end
+end

@@ -8,10 +8,13 @@ isdefined(@__MODULE__, :cf_shift_data) || include("centring_fixtures.jl")
 # side received y₁⋆ itself.
 
 # Test A tolerances. The fits of ỹ and ỹ + c see centred times that differ only by Float64 rounding (about 1e-12 of
-# their spread), which reaches the Float32 genotype side only by flipping the last bit (relative 2⁻²⁴ ≈ 6e-8) of a few
-# Float32 inputs; with normal equations of condition number about 18, the estimates move by well under 1e-6 and the
-# jackknife standard errors by under 1e-5 of their value (measured over 30 random shifts: 0 and 2.8e-7). v0.2.2 misses
-# these tolerances by 6e-4 (c = 100, strata) to 0.7 (c = -8796 and 10000).
+# their spread for |c| ≤ 1e4, 2e-10 for c = 1e6), which reaches the Float32 genotype side only by flipping the last bit
+# (relative 2⁻²⁴ ≈ 6e-8) of a few Float32 inputs; with normal equations of condition number about 18, the estimates move
+# by well under 1e-6 and the jackknife standard errors by under 1e-5 of their value (measured over 30 random shifts:
+# 0 and 2.8e-7; at c = 1e6: 0 and 0, trace 1.2e-11). v0.2.2 misses these tolerances by 6e-4 (c = 100, strata) to 0.7
+# (c = -8796 and 10000). The shift c = 1e6 makes the estimate check itself catch a fit that does not centre: such a fit
+# moves h2 by 1.9e-5 (pooled) there (review F8a, a version with the centring switched off), while at the smaller shifts
+# only the trace and the centred/shift checks catch it.
 const CF_TOL_EST = 1e-5 # absolute, h2 and h2k
 const CF_TOL_SE = 1e-4  # relative, h2se and h2kse
 
@@ -21,7 +24,7 @@ const CF_TOL_SE = 1e-4  # relative, h2se and h2kse
     n = length(d.u)
     for (curve, strata) in (("pooled curve", nothing), ("strata", d.strata))
         @testset "$curve" begin
-            fits = map((0.0, -8796.0, 100.0, 10000.0)) do c
+            fits = map((0.0, -8796.0, 100.0, 10000.0, 1e6)) do c
                 Random.seed!(1)
                 m = cvc(d.u .+ c, d.δ, d.w, d.dir, tmp; J = 20, strata = strata)
                 fit_me!(m)
@@ -34,7 +37,7 @@ const CF_TOL_SE = 1e-4  # relative, h2se and h2kse
             end
             m0 = fits[1]
             @test 0.2 < m0.h2[] < 0.5
-            for (c, m) in zip((-8796.0, 100.0, 10000.0), fits[2:end])
+            for (c, m) in zip((-8796.0, 100.0, 10000.0, 1e6), fits[2:end])
                 @test abs(m.h2[] - m0.h2[]) <= CF_TOL_EST
                 @test maximum(abs, m.h2k .- m0.h2k) <= CF_TOL_EST
                 @test abs(m.h2se[] / m0.h2se[] - 1) <= CF_TOL_SE
