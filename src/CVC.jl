@@ -231,9 +231,10 @@ when `w` is zero) and `ncolH` the number of columns of its copy in `T`. When the
 `H` (`constant_in_span`), the times are centred: c = the mean of all of them (events and censored alike) is subtracted,
 after `check_centring`; otherwise c = 0. Then, from the times `ỹ .- c`, all in Float64: the censoring Kaplan–Meier
 curve (`censored_first = true`) and its integrals, the Leurgans synthetic variables y₁⋆ and y₂⋆ (within strata when
-`codes` is given), D = diag(y₂⋆ − y₁⋆²), HHᵀy₁⋆, and
+`codes` is given), D = diag(y₂⋆ − y₁⋆²), the residual Vy₁⋆ = y₁⋆ − HHᵀy₁⋆ and HHᵀVy₁⋆ (zero up to rounding), and
 tr(Y⋆V) = ‖Vy₁⋆‖² + Σᵢ dᵢ (1 − (HHᵀ)ᵢᵢ) = Σᵢ y₂⋆ᵢ − y₁⋆ᵀHHᵀy₁⋆ − tr(HHᵀD), with Y⋆ = y₁⋆y₁⋆ᵀ + D and V = I − HHᵀ.
-Returns them in a named tuple, with the copies in `T` of D, HHᵀy₁⋆ and DH that the genotype side receives.
+Returns them in a named tuple, with the copies in `T` of D, HHᵀVy₁⋆ and DH that the genotype side receives (it
+receives Vy₁⋆ in place of y₁⋆; see the docstring of `cvc`).
 """
 function trait_side_tte(
     ỹ      :: AbstractVector,
@@ -262,15 +263,17 @@ function trait_side_tte(
     d = ystar2 .- ystar1 .^ 2
     H̃ = zeros(T, N, ncolH)
     if H === nothing
-        HHtystar1, lev = zeros(N), zeros(N)
+        Vystar1, HHtVystar1, lev = copy(ystar1), zeros(N), zeros(N)
     else
-        HHtystar1 = H * (H' * ystar1)
+        Vystar1 = ystar1 .- H * (H' * ystar1)
+        HHtVystar1 = H * (H' * Vystar1)
         lev = vec(sum(abs2, H; dims = 2)) # diagonal of HHᵀ
         H̃ .= d .* H
     end
-    trYstarV = sum(abs2, ystar1 .- HHtystar1) + sum(d) - dot(d, lev)
+    trYstarV = sum(abs2, Vystar1) + sum(d) - dot(d, lev)
     (kmc = kmc, cec = cec, cec2 = cec2, ystar1 = ystar1, ystar2 = ystar2, centred = centred, shift = shift,
-     trYstarV = trYstarV, d = convert(Vector{T}, d), HHtystar1 = convert(Vector{T}, HHtystar1), H̃ = H̃)
+     trYstarV = trYstarV, Vystar1 = Vystar1, d = convert(Vector{T}, d), HHtystar1 = convert(Vector{T}, HHtVystar1),
+     H̃ = H̃)
 end
 
 struct cvc{TT <: Real, T <: Real}
@@ -316,6 +319,8 @@ struct cvc{TT <: Real, T <: Real}
     # synthetic variables (model :tte: of the times ỹ .- shift, computed in Float64, stored in the element type of ỹ)
     ystar1      :: Vector{TT}      # first moment synthetic variable E(y⋆)=E(y)
     ystar2      :: Vector{TT}      # second moment synthetic variable E(y⋆²)=E(y²)
+    ystar1_geno :: Vector{TT}      # what the genotype side uses for y₁⋆: model :tte, Vy₁⋆ = y₁⋆ - HHᵀy₁⋆ (Float64-computed); other models, ystar1 itself (the same array)
+    ystar_built :: Tuple{Vector{TT}, Vector{TT}} # model :tte: copies of ystar1 and ystar2 as cvc() computed them (fit_me! refuses if they changed); other models: empty
     # KM objects
     km          :: KaplanMeier{TT, T} # Kaplan-Meier estiamte of phenotype distn (of ỹ as given)
     kmc         :: KaplanMeier     # Kaplan-Meier estimate of censoring distn (censored_first = true); model :tte: of ỹ .- shift, survival in Float64
@@ -332,7 +337,7 @@ struct cvc{TT <: Real, T <: Real}
     trYstarV    :: Vector{Float64} # tr(Y⋆V); model :tte: computed in Float64 by cvc(), otherwise in T by fit_me!
     # working arrays
     H           :: Matrix{T}
-    HHtystar1   :: Vector{T}
+    HHtystar1   :: Vector{T}       # HHᵀ ystar1_geno: model :tte, HHᵀVy₁⋆ (zero up to rounding, Float64-computed); other models, HHᵀy₁⋆
     H̃           :: Matrix{T}
     d           :: Vector{T}
     randZ       :: Matrix{T}
@@ -395,16 +400,23 @@ N × (mean² + the variance that W explains), and in Float32 it lost most of its
    `ỹ` and throws an `ArgumentError` otherwise. When the covariates do not span the constant (no intercept, or `w`
    all zero), the times are not centred: the mean is then legitimately part of the total variance. `m.centred` and
    `m.shift` (c, or 0.0) record what was done, and `show` prints it;
-2. computes the trait side in Float64: the censoring Kaplan–Meier curve, y₁⋆, y₂⋆, D and tr(Y⋆V), whose two
-   covariate terms use the Float64 basis of `w`. Everything that involves the genotypes or the random probes stays
-   Float32 (as `H`), and receives copies in Float32 of D, HHᵀy₁⋆ and DH, and y₁⋆ in the element type of `ỹ`.
+2. computes the trait side in Float64: the censoring Kaplan–Meier curve, y₁⋆, y₂⋆, D, tr(Y⋆V) and the residual
+   Vy₁⋆ = y₁⋆ − HHᵀy₁⋆, all covariate terms with the Float64 basis of `w`. Everything that involves the genotypes or
+   the random probes stays Float32 (as `H`). It uses Vy₁⋆ in place of y₁⋆ (`m.ystar1_geno`, in the element type of
+   `ỹ`), and receives copies in Float32 of D, DH and HHᵀVy₁⋆ (zero up to rounding). This is exact: the genotype side
+   forms each genetic right-hand side as yᵀKₖy − 2yᵀKₖHHᵀy + yᵀHHᵀKₖHHᵀy (+ D terms) = (Vy)ᵀKₖ(Vy) + tr(VKₖVD),
+   which is the same for y = y₁⋆ and y = Vy₁⋆ because V is a projection. With y = Vy₁⋆ the part of y₁⋆ that W
+   explains never enters a Float32 sum, and the three terms no longer cancel.
 
 The estimates (`h2`, `h2k`, `ϕ`, their standard errors, and what `fit_me!` returns) do not depend on c except through
-rounding. `m.ỹ` and `m.km` are the times as given; `m.kmc` (its `times`), `m.cec`, `m.cec2`, `m.ystar1`, `m.ystar2`
-and `m.HHtystar1` are on the centred scale `ỹ .- m.shift` (the synthetic variables of `ỹ` itself are
-`m.ystar1 .+ m.shift` and `m.ystar2 .+ 2m.shift .* m.ystar1 .+ m.shift^2`). `m.ystar1`, `m.ystar2`, `m.cec` and
-`m.cec2` are stored in the element type of `ỹ`, `m.kmc` with Float64 survival, and `m.trYstarV` (Float64) is set by
-`cvc()` rather than by `fit_me!`. Times must be finite.
+rounding. `m.ỹ` and `m.km` are the times as given; `m.kmc` (its `times`), `m.cec`, `m.cec2`, `m.ystar1` and `m.ystar2`
+are on the centred scale `ỹ .- m.shift` (the synthetic variables of `ỹ` itself are `m.ystar1 .+ m.shift` and
+`m.ystar2 .+ 2m.shift .* m.ystar1 .+ m.shift^2`). `m.ystar1_geno` is Vy₁⋆, and `m.HHtystar1` is HHᵀVy₁⋆ (both do not
+depend on c). `m.ystar1`, `m.ystar2`, `m.ystar1_geno`, `m.cec` and `m.cec2` are stored in the element type of `ỹ`,
+`m.kmc` with Float64 survival, and `m.trYstarV` (Float64) is set by `cvc()` rather than by `fit_me!`. `m.ystar_built`
+holds copies of `m.ystar1` and `m.ystar2`: `fit_me!` refuses to fit if they were changed, since tr(Y⋆V) and Vy₁⋆ were
+computed from them. Times must be finite. For other values of `model`, `m.ystar1_geno` is `m.ystar1` itself (the same
+array) and `m.ystar_built` is empty.
 """
 function cvc(
     ỹ            :: AbstractVector{TT},
@@ -504,7 +516,12 @@ function cvc(
         d         = Vector{T}(undef, N)
         centred, shift = false, 0.0
     else
-        kmc, cec, cec2, ystar1, ystar2 = tte.kmc, tte.cec, tte.cec2, tte.ystar1, tte.ystar2
+        kmc, cec, cec2 = tte.kmc, tte.cec, tte.cec2
+        # y₁⋆, y₂⋆ and Vy₁⋆ in the element type of ỹ; the genotype side uses Vy₁⋆ in place of y₁⋆ (exact: the fit sees
+        # y₁⋆ only through Vy₁⋆), so the part of y₁⋆ that W explains never enters its sums
+        ystar1, ystar2 = convert(Vector{TT}, tte.ystar1), convert(Vector{TT}, tte.ystar2)
+        ystar1_geno = convert(Vector{TT}, tte.Vystar1)
+        ystar_built = (copy(ystar1), copy(ystar2)) # what tr(Y⋆V) and Vy₁⋆ were computed from (fit_me! checks them)
         centred, shift = tte.centred, tte.shift
         trYstarV[1] = tte.trYstarV
         HHtystar1, H̃, d = tte.HHtystar1, tte.H̃, tte.d # Float32 copies for the genotype side
@@ -559,13 +576,17 @@ function cvc(
     end
     rand!(Normal(), randZ)
     construct_randZ̃!(randZ̃, H, randZ)
-    tte === nothing && update_HHtystar!(HHtystar1, H, ystar1)
+    if tte === nothing # v0.2.2: the genotype side uses y₁⋆ itself (the same array, stored as before in TT)
+        update_HHtystar!(HHtystar1, H, ystar1)
+        ystar1 = convert(Vector{TT}, ystar1)
+        ystar1_geno, ystar_built = ystar1, (TT[], TT[])
+    end
 
     cvc{TT, T}(
         ỹ, δ, cr, model, datapath, temp_dir_path, N, Mtotal, C, K, J, B, M, M̃, M_k, M0_k, snpcols, maf_mat_jack,
         isfitted, ϕg, ϕe, ϕ, ϕse, h2, h2se, h2k, h2kse, Jack,
         ϕg_nn, ϕe_nn, ϕ_nn, ϕse_nn, h2_nn, h2se_nn, h2k_nn, h2kse_nn, Jack_nn,
-        ystar1, ystar2, km, kmc, cec, cec2, codes, centred, shift,
+        ystar1, ystar2, ystar1_geno, ystar_built, km, kmc, cec, cec2, codes, centred, shift,
         ŷ, w, trYstarV,
         H, HHtystar1, H̃, d, randZ, randZ̃,
         L̃_0, L̃, R̃_0, R̃, S̃_0, S̃, F̃_0, F̃, Ṽ_0, Ṽ, 

@@ -198,20 +198,20 @@ end
 function update_Q_kj!(m::cvc{TT, T}, wa::working_array{TT, T}, j, sla::Bool = false) where {TT, T}
     if sla
         if j >= 1 && j < m.J
-            mul!(wa.xtystar,transpose(wa.Xₖʲ_sla_array[1]),m.ystar1)
+            mul!(wa.xtystar,transpose(wa.Xₖʲ_sla_array[1]),m.ystar1_geno)
             mul!(wa.Q_kj,wa.Xₖʲ_sla_array[1],wa.xtystar)
         elseif j == m.J
-            mul!(wa.xtystar2,transpose(wa.Xₖʲ_sla_array[1]),m.ystar1)
+            mul!(wa.xtystar2,transpose(wa.Xₖʲ_sla_array[1]),m.ystar1_geno)
             mul!(wa.Q_kj,wa.Xₖʲ_sla_array[1],wa.xtystar2)
         else
             throw(ArgumentError("j must be between 1 and $(m.J)"))
         end
     else
         if j >= 1 && j < m.J
-            mul!(wa.xtystar,transpose(wa.Xₖʲ),m.ystar1)
+            mul!(wa.xtystar,transpose(wa.Xₖʲ),m.ystar1_geno)
             mul!(wa.Q_kj,wa.Xₖʲ,wa.xtystar)
         elseif j == m.J
-            mul!(wa.xtystar2,transpose(wa.Xₖʲ2),m.ystar1)
+            mul!(wa.xtystar2,transpose(wa.Xₖʲ2),m.ystar1_geno)
             mul!(wa.Q_kj,wa.Xₖʲ2,wa.xtystar2)
         else
             throw(ArgumentError("j must be between 1 and $(m.J)"))
@@ -344,10 +344,10 @@ end
 
 function update_trKₖYstar!(m::cvc{TT, T}, swa::solve_working_array, j::Int) where {TT, T}
     if j == m.J + 1
-        mul!(swa.trKₖYstar_array[j], transpose(m.Q̃_0), m.ystar1)
+        mul!(swa.trKₖYstar_array[j], transpose(m.Q̃_0), m.ystar1_geno)
         swa.trKₖYstar_array[j] .= (swa.trKₖYstar_array[j] .+ m.F̃_0) ./ m.M_k
     elseif j >= 1 && j <= m.J
-        mul!(swa.trKₖYstar_array[j], transpose(m.Q̃_kj_array[j]), m.ystar1)
+        mul!(swa.trKₖYstar_array[j], transpose(m.Q̃_kj_array[j]), m.ystar1_geno)
         @views swa.trKₖYstar_array[j] .= (swa.trKₖYstar_array[j] .+ m.F̃[:,j]) ./ m.M̃[:,j]
     else
         throw(ArgumentError("j must be between 1 and $(m.J + 1)"))
