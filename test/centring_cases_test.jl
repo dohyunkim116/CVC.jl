@@ -98,7 +98,7 @@ end
             @test abs(m.trYstarV[1] / tr - 1) <= 1e-10
             @test tr > 0.9 * sum(abs2, y1) # nearly all of it is the mean²
             fit_me!(m)
-            @test occursin("Times not centred: the covariates do not span the constant", sprint(show, m))
+            @test occursin("Times not centred: the covariates neither have a constant column nor span the constant vector", sprint(show, m))
         end
     end
 
@@ -345,4 +345,32 @@ end
         @test err isa ArgumentError && occursin(msg, sprint(showerror, err))
     end
     @test isempty(readdir(tmp)) # and no working directory was made
+end
+
+@testset "an explicit intercept that the span test misses: the times are centred" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    n = length(d.u)
+    # w = [1 x x² x³], x = 2010 + 5 randn: condition number about 2e17; the SVD keeps rank 3 of 4, and the constant's
+    # residual on that basis (4.3e-8 here) exceeds 1e-8, so the span test alone misses the column of ones
+    x = 2010 .+ 5 .* randn(MersenneTwister(20261204), n)
+    w = [ones(n) x x .^ 2 x .^ 3]
+    F = svd(w)
+    r = rank(Diagonal(F.S))
+    inspan, rel = CVC.constant_in_span(F.U[:, 1:r], n)
+    @test r == 3 && !inspan && rel > CVC.CONSTANT_IN_SPAN_RTOL
+    @test CVC.has_constant_column(w) && !CVC.has_constant_column(w[:, 2:4]) && !CVC.has_constant_column(zeros(n, 2))
+    Random.seed!(1)
+    m = cvc(d.u, d.δ, w, d.dir, tmp; J = 20)
+    @test m.centred && m.shift == sum(d.u) / n
+    fit_me!(m)
+    @test occursin("Times centred at their mean", sprint(show, m))
+    # the truncated basis leaves V1 ≠ 0, so without centring the level of the times leaks into the fit (times + 1e4:
+    # h2 moved by 3.4e-5 in the review); centred, times shifted by 1e4 give the same estimates, to test A's tolerances
+    Random.seed!(1)
+    m4 = cvc(d.u .+ 1e4, d.δ, w, d.dir, tmp; J = 20)
+    fit_me!(m4)
+    @test m4.centred
+    @test abs(m4.h2[] - m.h2[]) <= 1e-5 && maximum(abs, m4.h2k .- m.h2k) <= 1e-5
+    @test abs(m4.h2se[] / m.h2se[] - 1) <= 1e-4 && maximum(abs, m4.h2kse ./ m.h2kse .- 1) <= 1e-4
 end

@@ -203,6 +203,14 @@ function constant_in_span(H::Union{Nothing, AbstractMatrix{Float64}}, N::Int)
 end
 
 """
+    has_constant_column(w)
+
+Whether the covariate matrix `w` has an explicit intercept: a column whose entries are all equal and nonzero.
+"""
+has_constant_column(w::AbstractMatrix) = any(col -> !isempty(col) && !iszero(col[1]) && all(==(col[1]), col), eachcol(w))
+has_constant_column(w) = false
+
+"""
     check_centring(ỹ, ỹc, c)
 
 Throw an `ArgumentError` unless the centred times `ỹc` (`ỹ .- c` in Float64) have exactly the order and the ties of
@@ -224,20 +232,22 @@ function check_centring(ỹ::AbstractVector, ỹc::AbstractVector{Float64}, c::F
 end
 
 """
-    centre_times(ỹ, H)
+    centre_times(ỹ, H, intercept)
 
 Model `:tte`: the checks of the times, which `cvc()` runs before it reads any genotype file, since they can refuse.
-Throws an `ArgumentError` if a time is not finite. When the constant vector lies in the span of `H`, the orthonormal
-Float64 basis of the covariates (`nothing` when there are none; `constant_in_span`), the times are centred:
-c = the mean of all of them (events and censored alike) is subtracted, after `check_centring`; otherwise c = 0.
-Returns `(centred, shift, ỹc)`, with `ỹc` the times in Float64, centred or not.
+Throws an `ArgumentError` if a time is not finite. The times are centred when `w` has an explicit intercept
+(`intercept`, from `has_constant_column`) or the constant vector lies in the span of `H`, the orthonormal Float64 basis
+of the covariates (`nothing` when there are none; `constant_in_span`): c = the mean of all of them (events and censored
+alike) is subtracted, after `check_centring`; otherwise c = 0. The first test catches an intercept that the second
+misses when `w` is so badly conditioned that its rank is truncated. Returns `(centred, shift, ỹc)`, with `ỹc` the
+times in Float64, centred or not.
 """
-function centre_times(ỹ::AbstractVector, H::Union{Nothing, AbstractMatrix{Float64}})
+function centre_times(ỹ::AbstractVector, H::Union{Nothing, AbstractMatrix{Float64}}, intercept::Bool)
     N = length(ỹ)
     i = findfirst(t -> !isfinite(t), ỹ)
     i === nothing || throw(ArgumentError("cvc: time $i is not finite; every time must be finite"))
     y = convert(Vector{Float64}, ỹ)
-    centred = first(constant_in_span(H, N))
+    centred = intercept || first(constant_in_span(H, N))
     shift = centred ? sum(y) / N : 0.0
     ỹc = centred ? y .- shift : y
     centred && check_centring(ỹ, ỹc, shift)
@@ -407,13 +417,15 @@ tr(Y⋆V) = Σ y₂⋆ − y₁⋆ᵀHHᵀy₁⋆ − tr(HHᵀD) (H an orthonorm
 N × (mean² + the variance that W explains), and in Float32 it lost most of its digits for times with a large mean.
 `cvc()` therefore
 
-1. centres the times when the constant vector lies in the span of `w` (tested with the Float64 basis: residual of
-   its projection at most 1e-8 √N): it subtracts c = the mean of all the times, events and censored alike, before
-   the censoring curve and the synthetic variables are computed. Subtracting c in Float64 cannot reorder the times
-   but could merge two distinct ones; `cvc()` checks that the centred times have exactly the order and the ties of
-   `ỹ` and throws an `ArgumentError` otherwise. When the covariates do not span the constant (no intercept, or `w`
-   all zero), the times are not centred: the mean is then legitimately part of the total variance. `m.centred` and
-   `m.shift` (c, or 0.0) record what was done, and `show` prints it;
+1. centres the times when `w` has a column whose entries are all equal and nonzero (an explicit intercept) or the
+   constant vector lies in the span of `w` (tested with the Float64 basis: residual of its projection at most
+   1e-8 √N; the first test catches an intercept that the second misses when `w` is so badly conditioned that its
+   rank is truncated): it subtracts c = the mean of all the times, events and censored alike, before the censoring
+   curve and the synthetic variables are computed. Subtracting c in Float64 cannot reorder the times but could merge
+   two distinct ones; `cvc()` checks that the centred times have exactly the order and the ties of `ỹ` and throws an
+   `ArgumentError` otherwise. These checks of the times run before any genotype file is read. When neither holds (no
+   intercept, or `w` all zero), the times are not centred: the mean is then legitimately part of the total variance.
+   `m.centred` and `m.shift` (c, or 0.0) record what was done, and `show` prints it;
 2. computes the trait side in Float64: the censoring Kaplan–Meier curve, y₁⋆, y₂⋆, D, tr(Y⋆V) and the residual
    Vy₁⋆ = y₁⋆ − HHᵀy₁⋆, all covariate terms with the Float64 basis of `w`. Everything that involves the genotypes or
    the random probes stays Float32 (as `H`). It uses Vy₁⋆ in place of y₁⋆ (`m.ystar1_geno`, in the element type of
@@ -464,7 +476,7 @@ function cvc(
     end
     # model :tte: the checks of the times (finite; centring and its check), which can refuse, before any genotype file
     # is read
-    times = model == :tte ? centre_times(ỹ, iszero(w) ? nothing : H) : nothing
+    times = model == :tte ? centre_times(ỹ, iszero(w) ? nothing : H, has_constant_column(w)) : nothing
     T        = Float32
     N        = get_N(datapath)
     K        = filter(contains(r"G\d+.bed"), readdir(datapath)) |> length
@@ -698,8 +710,9 @@ function Base.show(io::IO, m::cvc)
         println(io, "Censoring distribution: Kaplan–Meier within $(length(unique(m.strata))) strata")
     end
     if m.model == :tte
-        println(io, m.centred ? "Times centred at their mean, $(@sprintf("%.6g", m.shift))" :
-            "Times not centred: the covariates do not span the constant")
+        println(io, m.centred ?
+            "Times centred at their mean, $(@sprintf("%.6g", m.shift)) (the covariates have a constant column or span the constant vector)" :
+            "Times not centred: the covariates neither have a constant column nor span the constant vector")
     end
     println(io, "Number of genotypes: $(ngpred(m))")
     sum(m.M0_k) > 0 && println(io, "Genotypes with zero variance in the sample: $(sum(m.M0_k)) (excluded)")
