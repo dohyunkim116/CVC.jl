@@ -1,6 +1,7 @@
 isdefined(@__MODULE__, :cf_shift_data) || include("centring_fixtures.jl")
 
-# Tests C and D of v0.2.3 and the unchanged path of models other than :tte.
+# Tests C and D of v0.2.3, the unchanged path of models other than :tte, and, for model :tte, the genotype side's
+# Vy₁⋆ and fit_me!'s check of the trait side that cvc() fixed (decision 96).
 
 # Leurgans synthetic variables in Float64 from the censoring curve (censored_first) of the times t as given
 function cf_leurgans64(t, δ, strata = nothing)
@@ -142,6 +143,8 @@ end
     CVC.synthetic!(y1, y2, d.u, d.δ, kmc, CVC.intgrl(kmc), CVC.intgrl2(kmc))
     @test m.ystar1 == y1 && m.ystar2 == y2
     @test m.d == y2 .- y1 .^ 2
+    # the genotype side uses y₁⋆ itself (the same array); no copies are kept
+    @test m.ystar1_geno === m.ystar1 && isempty(m.ystar_built[1]) && isempty(m.ystar_built[2])
     fit_me!(m)
     # tr(Y⋆V) formed in Float32 at the fit, as in v0.2.2
     t = Vector{Float32}(undef, 1)
@@ -149,4 +152,60 @@ end
     t .= t .- dot(m.H, m.H̃) .- dot(m.ystar1, m.HHtystar1)
     @test m.trYstarV[1] == t[1]
     @test !occursin("Times", sprint(show, m))
+    # no refusal when the synthetic variables are changed before the fit: fit_me! recomputes tr(Y⋆V) from them
+    Random.seed!(1)
+    m = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 20, model = :other)
+    m.ystar2 .+= 0.25
+    fit_me!(m)
+    t = Vector{Float32}(undef, 1)
+    sum!(t, m.ystar2)
+    t .= t .- dot(m.H, m.H̃) .- dot(m.ystar1, m.HHtystar1)
+    @test m.trYstarV[1] == t[1] && m.isfitted[1]
+end
+
+@testset "the genotype side receives Vy₁⋆ (model :tte)" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    for w in (d.w, d.w[:, 2:3]) # with and without the constant in the span
+        m = cvc(d.u, d.δ, w, d.dir, tmp; J = 20)
+        F = svd(w)
+        H = F.U[:, 1:rank(Diagonal(F.S))]
+        @test m.ystar1_geno isa Vector{Float64} && m.ystar1_geno !== m.ystar1
+        @test maximum(abs, m.ystar1_geno .- (m.ystar1 .- H * (H' * m.ystar1))) <= 1e-12 # Vy₁⋆
+        @test maximum(abs, m.HHtystar1) <= 1e-12 # HHᵀVy₁⋆: zero up to rounding
+        @test isequal(m.ystar_built, (m.ystar1, m.ystar2)) && m.ystar_built[1] !== m.ystar1
+    end
+end
+
+const CF_EST_FIELDS = (:ϕ, :ϕse, :h2, :h2se, :h2k, :h2kse, :Jack, :ϕ_nn, :ϕse_nn, :h2_nn, :h2se_nn, :h2k_nn, :h2kse_nn,
+    :Jack_nn)
+
+@testset "fit_me! and the trait side that cvc() fixed (model :tte)" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    # a changed y₁⋆ or y₂⋆: an error before any work
+    for (name, change!) in (("ystar1", m -> (m.ystar1[1] += 1e-3)), ("ystar2", m -> (m.ystar2[end] *= 1.5)))
+        Random.seed!(1)
+        m = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 20)
+        change!(m)
+        err = try
+            fit_me!(m)
+            nothing
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        msg = sprint(showerror, err)
+        @test occursin("m.$name differs from the values cvc() computed", msg)
+        @test occursin("tr(Y⋆V)", msg) && occursin("build a new object with cvc()", msg)
+        @test !m.isfitted[1] && iszero(m.L̃_0) && iszero(m.U_0) # nothing was computed
+    end
+    # an untouched object fits twice in a row with identical results (the second fit starts its sums from zero)
+    Random.seed!(1)
+    m = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 20)
+    r1 = fit_me!(m)
+    e1 = [copy(getfield(m, f)) for f in CF_EST_FIELDS]
+    r2 = fit_me!(m)
+    @test r2 == r1
+    @test [getfield(m, f) for f in CF_EST_FIELDS] == e1
 end

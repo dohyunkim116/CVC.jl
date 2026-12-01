@@ -2,8 +2,10 @@ isdefined(@__MODULE__, :cf_shift_data) || include("centring_fixtures.jl")
 
 # Tests A and B of v0.2.3. cvc() (model :tte) centres the times at their mean when the covariates span the constant and
 # computes the trait side (censoring Kaplan–Meier curve, synthetic variables, D, tr(Y⋆V)) in Float64; the genotype side
-# stays Float32. Both tests fail on v0.2.2 (commit cd8120a): it formed tr(Y⋆V) = Σ y₂⋆ - y₁⋆ᵀHHᵀy₁⋆ - tr(HHᵀD), a
-# difference of sums of size N × (mean² + the variance W explains), in Float32 from the times as given.
+# stays Float32 and receives Vy₁⋆ in place of y₁⋆. Both tests fail on v0.2.2 (commit cd8120a): it formed
+# tr(Y⋆V) = Σ y₂⋆ - y₁⋆ᵀHHᵀy₁⋆ - tr(HHᵀD), a difference of sums of size N × (mean² + the variance W explains), in
+# Float32 from the times as given. Test B also fails at s = 0.999 and 0.9999 on commit 3d43279, whose genotype side
+# received y₁⋆ itself.
 
 # Test A tolerances. The fits of ỹ and ỹ + c see centred times that differ only by Float64 rounding (about 1e-12 of
 # their spread), which reaches the Float32 genotype side only by flipping the last bit (relative 2⁻²⁴ ≈ 6e-8) of a few
@@ -45,41 +47,48 @@ const CF_TOL_SE = 1e-4  # relative, h2se and h2kse
 end
 
 # Test B tolerances. The synthetic variables, D and tr(Y⋆V) are Float64: against the BigFloat reference they agree to
-# rounding (measured 3e-17, 3e-16, 2e-16 and 5e-16 relative; v0.2.2: 2.4e-7, 9.5e-7, 2.8e-6 and 1.4e-3). The estimates
-# are not: the genotype side forms each genetic right-hand side r_k = tr(VKₖVY⋆) in Float32 as
-# y₁⋆ᵀKₖy₁⋆ - 2y₁⋆ᵀKₖHHᵀy₁⋆ + y₁⋆ᵀHHᵀKₖHHᵀy₁⋆ (+ D terms), three terms about ρ = 1/(1 - s) ≈ 750 times larger than
-# r_k here, each with a relative rounding error of order 10 × 2⁻²⁴; so |δr_k / r_k| ≲ 750 × 10 × 6e-8 ≈ 4.5e-4 and,
-# with ∂h2/∂log r_k ≤ 0.7 in this fixture, |δh2| ≲ 2 × 0.7 × 4.5e-4 ≈ 6e-4 < 1e-3 (measured 1.5e-4 for h2 and 2.7e-4
-# for h2k; v0.2.2: 3.3e-3 and 3.3e-3).
+# rounding (at s = 0.999 measured 3e-17, 3e-16, 2e-16 and 5e-16 relative; v0.2.2: 2.4e-7, 9.5e-7, 2.8e-6 and 1.4e-3).
+# The estimates carry the rounding of the Float32 genotype side. Each genetic right-hand side r_k = tr(VKₖVY⋆) is formed
+# there as yᵀKₖy - 2yᵀKₖHHᵀy + yᵀHHᵀKₖHHᵀy (+ D terms) with y the vector it receives. Since v0.2.3 (decision 96) that is
+# Vy₁⋆, so HHᵀy ≈ 0 and r_k is a single quadratic form with a relative rounding error of order 10 × 2⁻²⁴ ≈ 6e-7, whatever
+# the share s of y₁⋆ that W explains; the Gram matrix is good to about 5e-8 relative (condition number 11 here). With
+# ∂h2/∂log r_k ≤ 0.7 in this fixture, |δh2| ≲ 2 × 0.7 × 6e-7 + 11 × 5e-8 ≈ 1.4e-6, and 5e-6 leaves a margin for other
+# BLAS kernels (measured 1.5e-7 for h2 and 1.8e-7 for h2k at each s). With y = y₁⋆ instead (v0.2.3 before decision 96,
+# commit 3d43279) the three terms are about ρ = 1/(1 - s) times larger than r_k, and the error grows with ρ: 1.6e-5,
+# 1.5e-4 and 1.6e-3 at s = 0.99, 0.999 and 0.9999 (v0.2.2 at s = 0.999: 3.3e-3).
 const CF_TOL_SYN = 1e-12 # absolute, synthetic variables and D (centred scale, values of order 0.2)
 const CF_TOL_TR = 1e-10  # relative, tr(Y⋆V)
-const CF_TOL_REF = 1e-3  # absolute, h2 and h2k against the reference
+const CF_TOL_REF = 5e-6  # absolute, h2 and h2k against the reference
 
-@testset "B. covariates that explain 99.9% of the centred y₁⋆: against the reference by the definition" begin
-    d = cf_explained_data()
+@testset "B. covariates that explain a share s of the centred y₁⋆: against the reference by the definition" begin
     tmp = mktempdir()
-    n = length(d.u)
     setprecision(BigFloat, 128) do
-        y1, y2 = cf_ref_synthetic(d.u, d.δ, d.strata)
-        Vb = cf_ref_V(d.w)
-        vy = Vb * y1
-        # the fixture: W explains s = 0.999 of the sum of squares of the centred y₁⋆; mean² + the W part is 5e5 times
-        # the residual sum of squares
-        s = 1 - sum(abs2, vy) / sum(abs2, y1 .- sum(y1) / n)
-        @test abs(s - 0.999) < 1e-6
-        @test (sum(abs2, y1) - sum(abs2, vy)) / sum(abs2, vy) > 4e5
-        Random.seed!(1)
-        m = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 10, strata = d.strata)
-        c = BigFloat(cf_shift(m))
-        @test !hasfield(typeof(m), :shift) || (m.centred && m.shift == sum(d.u) / n)
-        # synthetic variables and D: those of ỹ .- c (y₁⋆ - c and y₂⋆ - 2c y₁⋆ + c²)
-        @test maximum(abs, BigFloat.(m.ystar1) .- (y1 .- c)) <= CF_TOL_SYN
-        @test maximum(abs, BigFloat.(m.ystar2) .- (y2 .- 2c .* y1 .+ c^2)) <= CF_TOL_SYN
-        @test maximum(abs, (BigFloat.(m.ystar2) .- BigFloat.(m.ystar1) .^ 2) .- (y2 .- y1 .^ 2)) <= CF_TOL_SYN
-        fit_me!(m)
-        @test abs(m.trYstarV[1] / cf_ref_trYstarV(Vb, y1, y2) - 1) <= CF_TOL_TR
-        ref = cf_ref_estimates(Vb, y1, y2, d.X, d.M, m.randZ)
-        @test abs(m.h2[] - ref.h2) <= CF_TOL_REF
-        @test maximum(abs, m.h2k .- ref.h2k) <= CF_TOL_REF
+        Vb = nothing
+        for s in (0.99, 0.999, 0.9999)
+            @testset "s = $s" begin
+                d = cf_explained_data(s)
+                n = length(d.u)
+                y1, y2 = cf_ref_synthetic(d.u, d.δ, d.strata)
+                Vb === nothing && (Vb = cf_ref_V(d.w)) # the same covariates at every s
+                vy = Vb * y1
+                # the fixture: W explains a share s of the sum of squares of the centred y₁⋆; mean² + the W part is
+                # more than 4e5 times the residual sum of squares
+                @test abs(1 - sum(abs2, vy) / sum(abs2, y1 .- sum(y1) / n) - s) < 1e-6
+                @test (sum(abs2, y1) - sum(abs2, vy)) / sum(abs2, vy) > 4e5
+                Random.seed!(1)
+                m = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 10, strata = d.strata)
+                c = BigFloat(cf_shift(m))
+                @test !hasfield(typeof(m), :shift) || (m.centred && m.shift == sum(d.u) / n)
+                # synthetic variables and D: those of ỹ .- c (y₁⋆ - c and y₂⋆ - 2c y₁⋆ + c²)
+                @test maximum(abs, BigFloat.(m.ystar1) .- (y1 .- c)) <= CF_TOL_SYN
+                @test maximum(abs, BigFloat.(m.ystar2) .- (y2 .- 2c .* y1 .+ c^2)) <= CF_TOL_SYN
+                @test maximum(abs, (BigFloat.(m.ystar2) .- BigFloat.(m.ystar1) .^ 2) .- (y2 .- y1 .^ 2)) <= CF_TOL_SYN
+                fit_me!(m)
+                @test abs(m.trYstarV[1] / cf_ref_trYstarV(Vb, y1, y2) - 1) <= CF_TOL_TR
+                ref = cf_ref_estimates(Vb, y1, y2, d.X, d.M, m.randZ)
+                @test abs(m.h2[] - ref.h2) <= CF_TOL_REF
+                @test maximum(abs, m.h2k .- ref.h2k) <= CF_TOL_REF
+            end
+        end
     end
 end
