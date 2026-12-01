@@ -304,3 +304,25 @@ end
         @test !occursin(string(bad), msg) && !occursin("Inf", msg) && !occursin("NaN", msg)
     end
 end
+
+@testset "a call marks the object not fitted until it completes (every model)" begin
+    d = cf_shift_data()
+    tmp = mktempdir()
+    for model in (:tte, :other)
+        Random.seed!(1)
+        m = cvc(d.u, d.δ, d.w, d.dir, tmp; J = 20, model = model)
+        fit_me!(m)
+        @test m.isfitted[1]
+        cf_interrupted_fit!(m, 5) # a refit that stops after 5 blocks
+        @test !m.isfitted[1]
+        @test_logs (:warn, "The model has not been fit.") sprint(show, m)
+        fit_me!(m) # a completed refit
+        @test m.isfitted[1]
+        @test occursin("Censored variance component model", sprint(show, m))
+        if model == :tte # a refused call leaves the object as it was: still fitted
+            m.ystar1[1] += 1e-3
+            @test_throws ArgumentError fit_me!(m)
+            @test m.isfitted[1]
+        end
+    end
+end

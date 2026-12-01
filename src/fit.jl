@@ -20,7 +20,9 @@
 # Repeated calls
 A call on an object that `fit_me!` was called on before (whether that call completed or was interrupted) first sets
 every sum of the genotype side back to zero, so it returns what a fit of a freshly built object returns. The first
-call after `cvc()` has nothing to reset. (Before v0.2.3 a second call added its sums to those of the first.)
+call after `cvc()` has nothing to reset. (Before v0.2.3 a second call added its sums to those of the first.) Each call
+marks the object not fitted when it starts (after the check below) and fitted when it completes, so a call that stops
+part-way leaves `m.isfitted[1] == false`.
 
 # Model `:tte`
 `cvc()` computed tr(Y⋆V) and the vector the genotype side uses in place of y₁⋆ (Vy₁⋆, `m.ystar1_geno`) from
@@ -96,12 +98,14 @@ function add_block!(m::cvc, wa, k::Int, j::Int, sla::Bool) # wa: the working_arr
     m
 end
 
-# What fit_me! does before any work. Model :tte: refuse a changed trait side. Every model: sums_dirty is set before the
-# first sum is written and only cvc() makes it false, so a call that follows any earlier call (completed, or interrupted
-# at any point, including inside the reset) zeroes every sum first, whatever values the sums hold; the first call after
-# cvc() has nothing to reset.
+# What fit_me! does before any work. Model :tte: refuse a changed trait side (a refused call leaves the object as it
+# was). Every model: the object is marked not fitted until this call completes, so a call that stops part-way leaves it
+# marked not fitted; sums_dirty is set before the first sum is written and only cvc() makes it false, so a call that
+# follows any earlier call (completed, or interrupted at any point, including inside the reset) zeroes every sum first,
+# whatever values the sums hold; the first call after cvc() has nothing to reset.
 function begin_fit!(m::cvc)
     m.model == :tte && check_trait_side(m)
+    m.isfitted[1] = false
     m.sums_dirty[1] && reset_accumulators!(m)
     m.sums_dirty[1] = true
     m
