@@ -1,7 +1,7 @@
 name = "CVC"
 uuid = "89df7e7c-6d4a-4f08-8f7d-38a60cbd4ddd"
 authors = ["Do Hyun Kim"]
-version = "0.3.0"
+version = "0.3.1"
 
 [deps]
 BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
@@ -32,7 +32,7 @@ BenchmarkTools = "1"
 CodecXz = "0.7"
 Reexport = "1"
 TranscodingStreams = "0.9"
-julia = "1.5"
+julia = "1.9"
 
 [extras]
 Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
